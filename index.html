@@ -1,1 +1,30 @@
-Hello World!
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Login | Community Volunteer Board</title>
+</head>
+<body>
+  <main>
+    <h1>Community Volunteer Board</h1>
+    <p>Sign in to find and register for volunteer shifts.</p>
+
+    <form action="/login" method="post">
+      <p>
+        <label for="email">Email address</label><br>
+        <input id="email" name="email" type="email"
+               autocomplete="username" required>
+      </p>
+
+      <p>
+        <label for="password">Password</label><br>
+        <input id="password" name="password" type="password"
+               autocomplete="current-password" required>
+      </p>
+
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>
