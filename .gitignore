@@ -1,2 +1,5 @@
+# Local dependencies
 node_modules/
+
+# Local SQLite database, backups, and journal files
 /volunteer.db*

@@ -4,12 +4,21 @@ A local Node.js and SQLite prototype for organising volunteer shifts. Charities 
 
 ## Run in VS Code
 
-1. Extract the ZIP into a new folder. Open the extracted `community-volunteer-board` folder in VS Code.
-2. Stop the old Volunteer Board server with **Ctrl + C** if it is running on port 3001.
-3. Open a VS Code terminal in the folder containing `server.js` and run `node server.js`.
-4. Open http://127.0.0.1:3001 in Brave.
+1. Open the project folder that contains `server.js`, `pages.js`, `db.js`, and the `assets/` folder. If you downloaded the ZIP, extract it first.
+2. Open **Terminal → New Terminal** in VS Code. Use Node.js 22.13 or newer. To check your version, run `node -v`.
+3. Start the server:
 
-Use Node.js 22.13 or newer. SQLite is built in, so there are no npm packages to install. On some Node.js versions, an experimental SQLite warning appears when the server starts.
+   ```bash
+   node server.js
+   ```
+
+4. Open [the Volunteer Board](http://127.0.0.1:3001) in Brave. Press **Ctrl + C** in the terminal to stop the server.
+
+SQLite is built into Node.js. The app creates its tables and demo accounts when it starts. Run the app directly with the command above.
+
+### If Node says it cannot find the file
+
+Check the spelling in `node server.js`. The file is named **server.js**. In the VS Code Explorer, make sure it is in the folder you opened. If port 3001 is already in use, stop the earlier server in its terminal and run the command again.
 
 ## Create an account
 
@@ -37,7 +46,25 @@ For this classroom prototype, people select their own role when they create an a
 - **Students.** Open **My Registrations** from the Event Board to see your bookings. For an upcoming shift, click **Cancel registration**. Choose **Confirm cancellation** to free your place, or **Keep my booking**. Both choices keep you on **My Registrations**.
 - **Charity workers.** Open **My Posted Shifts** from the posting page or the Event Board. Each shift you posted shows its registration count and the names of the students who signed up. Click **Edit shift** to update it or **Delete shift** to remove it from the Event Board and student bookings. Existing registrations stay linked when you edit a shift, and capacity cannot be lower than the number of sign-ups.
 
-Startup creates `volunteer.db`, the demo accounts, and a sample shift scheduled for one week after first launch. Sign-in sessions reset when you restart the server. The SQLite file saves accounts, shifts, and registrations. Accounts are stored in the `users` table with a hashed password. To keep existing data when upgrading this version, stop the server and copy your existing `volunteer.db` into the extracted folder before starting the new server.
+## Database
+
+The server uses `volunteer.db` in the project folder. A fresh database gets demo accounts and a sample shift scheduled for one week after first launch. User accounts are stored with hashed passwords. Accounts, shifts, and bookings persist when you restart the server. Sign-in sessions reset.
+
+To keep your data when moving to a new project folder, stop the server and copy your existing `volunteer.db` beside the new `server.js` before starting it.
+
+## Push code to GitHub
+
+Run these from your existing Git clone:
+
+```bash
+git status --short
+git add server.js pages.js db.js README.md .gitignore assets/
+git diff --cached --name-only
+git commit -m "Update Community Volunteer Board"
+git push
+```
+
+Check the staged list before committing. The ignore rules keep `node_modules/`, `volunteer.db`, and its local backup and journal files out of new commits. If any of those files were already tracked, check with `git ls-files -- node_modules/ "volunteer.db*"`.
 
 ## Source files
 
@@ -46,5 +73,6 @@ Startup creates `volunteer.db`, the demo accounts, and a sample shift scheduled 
 | `server.js` | Handles accounts, sessions, shift posting, bookings, and rosters |
 | `db.js` | Creates and seeds the three SQLite tables |
 | `pages.js` | Contains the HTML and CSS for the app screens |
+| `assets/` | Contains the sign-in and shared page backgrounds |
 
 This project is configured for local classroom testing.

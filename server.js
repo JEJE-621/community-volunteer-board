@@ -1,5 +1,7 @@
 const http = require("node:http");
 const { randomBytes } = require("node:crypto");
+const { readFile } = require("node:fs/promises");
+const path = require("node:path");
 const { db, verifyPassword, hashPassword } = require("./db");
 const {
   layout, loginPage, registerPage, eventBoard, shiftPage, charityShiftForm,
@@ -11,6 +13,10 @@ const port = 3001;
 const baseUrl = `http://${host}:${port}`;
 const sessionSeconds = 60 * 60;
 const sessions = new Map();
+const backgrounds = new Map([
+  ["/assets/login-background.png", "login-background.png"],
+  ["/assets/page-background.png", "page-background.png"]
+]);
 
 function redirect(res, location) {
   res.writeHead(303, { Location: location });
@@ -59,6 +65,18 @@ function parseEventTime(value) {
 async function handleRequest(req, res) {
   const url = new URL(req.url, baseUrl);
   const pathname = url.pathname;
+  const background = backgrounds.get(pathname);
+
+  if (background && (req.method === "GET" || req.method === "HEAD")) {
+    const bytes = await readFile(path.join(__dirname, "assets", background));
+    res.writeHead(200, {
+      "Content-Type": "image/png",
+      "Content-Length": bytes.length,
+      "Cache-Control": "public, max-age=86400"
+    });
+    return res.end(req.method === "HEAD" ? undefined : bytes);
+  }
+
   const cancellingBooking = pathname === "/registrations/cancel" && req.method === "POST";
   const token = req.headers.cookie?.match(/(?:^|;\s*)volunteer_session=([\da-f]+)(?:;|$)/)?.[1];
   const session = sessions.get(token);

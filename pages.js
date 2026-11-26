@@ -5,7 +5,7 @@ const escapeHtml = (text) => String(text)
   .replaceAll('"', "&quot;")
   .replaceAll("'", "&#39;");
 
-function layout(title, content) {
+function layout(title, content, isLoginPage = false) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -14,7 +14,14 @@ function layout(title, content) {
   <title>${title} | Community Volunteer Board</title>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; background: #f2f6f3; color: #20332b; font: 1rem/1.5 system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: flow-root; isolation: isolate;
+           background: #f1f4e6; color: #20332b; font: 1rem/1.5 system-ui, sans-serif; }
+    body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+                   background: url("/assets/page-background.png") center bottom / cover no-repeat; }
+    body.login-page::before { background-image: url("/assets/login-background.png"); }
+    @media (max-width: 40rem) and (orientation: portrait) {
+      body::before { background-size: 100% auto; }
+    }
     main { width: min(38rem, 100% - 2rem); margin: 3rem auto; background: white;
            border: 1px solid #d7e3dc; border-radius: 1rem; padding: clamp(1rem, 5vw, 2rem); }
     h1, h2 { line-height: 1.2; }
@@ -51,7 +58,7 @@ function layout(title, content) {
     [role="alert"] { color: #9b3022; }
   </style>
 </head>
-<body>
+<body${isLoginPage ? ' class="login-page"' : ""}>
   <main>${content}</main>
 </body>
 </html>`;
@@ -81,7 +88,7 @@ function loginPage(message = "", registered = false) {
              autocomplete="current-password" required>
       <button type="submit">Sign in</button>
     </form>
-    <p>New here? <a href="/register">Create an account</a></p>`);
+    <p>New here? <a href="/register">Create an account</a></p>`, true);
 }
 
 function registerPage(message = "", fields = {}) {
