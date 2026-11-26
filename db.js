@@ -21,7 +21,8 @@ db.exec(`
     starts_at TEXT NOT NULL,
     ends_at TEXT NOT NULL,
     capacity INTEGER NOT NULL CHECK (capacity > 0),
-    created_by INTEGER NOT NULL REFERENCES users(user_id)
+    created_by INTEGER NOT NULL REFERENCES users(user_id),
+    deleted_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS registrations (
@@ -32,6 +33,11 @@ db.exec(`
     UNIQUE (user_id, event_id)
   );
 `);
+
+// Keep IDs stable for old shift links, including after a shift is deleted.
+if (!db.prepare("PRAGMA table_info(events)").all().some((column) => column.name === "deleted_at")) {
+  db.exec("ALTER TABLE events ADD COLUMN deleted_at TEXT");
+}
 
 function hashPassword(password) {
   const salt = randomBytes(16).toString("hex");

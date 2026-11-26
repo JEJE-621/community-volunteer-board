@@ -1,7 +1,9 @@
 const http = require("node:http");
 const { randomBytes } = require("node:crypto");
 const { db, verifyPassword, hashPassword } = require("./db");
-const {layout, loginPage, eventBoard, shiftPage, charityPostPage, registerPage
+const {
+  layout, loginPage, registerPage, eventBoard, shiftPage, charityShiftForm,
+  myRegistrationsPage, myPostedShiftsPage
 } = require("./pages");
 
 const host = "127.0.0.1";
@@ -20,6 +22,11 @@ function sendPage(res, page, status = 200) {
   res.end(page);
 }
 
+function sendJson(res, body, status = 200) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(body));
+}
+
 function sessionCookie(token, maxAge) {
   return `volunteer_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 }
@@ -35,8 +42,9 @@ async function readForm(req, limit) {
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
 }
 
-function homePage(user) {
-  return user.role === "charity" ? "/charity/post" : "/events.html";
+function localDateTimeField(date) {
+  const localTime = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return localTime.toISOString().slice(0, 16);
 }
 
 function parseEventTime(value) {
@@ -45,27 +53,22 @@ function parseEventTime(value) {
   if (Number.isNaN(date.getTime())) return null;
 
   // Compare the entered wall time against the parsed value to catch rolled-over dates.
-  const localTime = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return localTime.toISOString().slice(0, 16) === value ? date : null;
+  return localDateTimeField(date) === value ? date : null;
 }
 
 async function handleRequest(req, res) {
-  const pathname = new URL(req.url, baseUrl).pathname;
+  const url = new URL(req.url, baseUrl);
+  const pathname = url.pathname;
+  const cancellingBooking = pathname === "/registrations/cancel" && req.method === "POST";
   const token = req.headers.cookie?.match(/(?:^|;\s*)volunteer_session=([\da-f]+)(?:;|$)/)?.[1];
   const session = sessions.get(token);
   const user = session?.expiresAt > Date.now() ? session.user : null;
 
   if (session && !user) sessions.delete(token);
 
-    if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
-      if (user) return redirect(res, homePage(user));
-
-      const registered = new URL(req.url, baseUrl).searchParams.get("registered") === "1";
-
-      return sendPage(
-        res,
-        loginPage(registered ? "Account created. You can now sign in." : "")
-      );
+  if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
+    if (user) return redirect(res, "/events.html");
+    return sendPage(res, loginPage("", url.searchParams.get("registered") === "1"));
   }
 
   if (req.method === "POST" && pathname === "/login") {
@@ -75,7 +78,7 @@ async function handleRequest(req, res) {
     const email = form.get("email")?.trim();
     const password = form.get("password") ?? "";
     const account = email && db.prepare(`
-      SELECT user_id, role, password_hash FROM users WHERE email = ?
+      SELECT user_id, name, role, password_hash FROM users WHERE email = ?
     `).get(email);
 
     if (!account || !verifyPassword(password, account.password_hash)) {
@@ -84,44 +87,39 @@ async function handleRequest(req, res) {
 
     if (token) sessions.delete(token);
     const newToken = randomBytes(32).toString("hex");
-    const accountUser = { id: account.user_id, role: account.role };
+    const accountUser = { id: account.user_id, name: account.name, role: account.role };
     sessions.set(newToken, {
       user: accountUser,
       postToken: randomBytes(32).toString("hex"),
       expiresAt: Date.now() + sessionSeconds * 1000
     });
     res.setHeader("Set-Cookie", sessionCookie(newToken, sessionSeconds));
-    return redirect(res, homePage(accountUser));
+    return redirect(res, "/events.html");
   }
 
-    if (pathname === "/register" && (req.method === "GET" || req.method === "POST")) {
-    if (user) return redirect(res, homePage(user));
+  if (pathname === "/register" && (req.method === "GET" || req.method === "POST")) {
+    if (user) return redirect(res, "/events.html");
     if (req.method === "GET") return sendPage(res, registerPage());
 
     const form = await readForm(req, 8192);
-    if (!form) {
-      return sendPage(res, registerPage("The form is too large."), 413);
-    }
+    if (!form) return sendPage(res, registerPage("The form is too large."), 413);
 
     const name = form.get("name")?.trim() ?? "";
     const email = form.get("email")?.trim().toLowerCase() ?? "";
     const password = form.get("password") ?? "";
-    const role = form.get("role");
+    const role = form.get("role") ?? "";
+    const fields = { name, email, role };
+    const invalid = (message) => sendPage(res, registerPage(message, fields), 400);
 
-    if (!name || name.length > 100) {
-      return sendPage(res, registerPage("Enter a name up to 100 characters."), 400);
-    }
-
+    if (!name || name.length > 100) return invalid("Enter a name up to 100 characters.");
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return sendPage(res, registerPage("Enter a valid email address."), 400);
+      return invalid("Enter a valid email address.");
     }
-
     if (password.length < 8 || password.length > 128) {
-      return sendPage(res, registerPage("Use a password between 8 and 128 characters."), 400);
+      return invalid("Use a password between 8 and 128 characters.");
     }
-
     if (role !== "student" && role !== "charity") {
-      return sendPage(res, registerPage("Choose Student or Charity worker."), 400);
+      return invalid("Choose Student or Charity worker.");
     }
 
     const result = db.prepare(`
@@ -131,12 +129,15 @@ async function handleRequest(req, res) {
     `).run(name, email, hashPassword(password), role);
 
     if (result.changes === 0) {
-      return sendPage(res, registerPage("An account already uses that email."), 409);
+      return sendPage(res, registerPage("An account already uses that email.", fields), 409);
     }
 
     return redirect(res, "/?registered=1");
   }
 
+  if (!user && cancellingBooking) {
+    return sendJson(res, { message: "Your session has ended. Sign in again to cancel your registration." }, 401);
+  }
   if (!user) return redirect(res, "/");
 
   if (req.method === "POST" && pathname === "/logout") {
@@ -148,35 +149,153 @@ async function handleRequest(req, res) {
   if (req.method === "GET" && pathname === "/events.html") {
     const events = db.prepare(`
       SELECT event_id, title, description, location, starts_at, ends_at
-      FROM events WHERE starts_at > ? ORDER BY starts_at
+      FROM events WHERE deleted_at IS NULL AND starts_at > ? ORDER BY starts_at
     `).all(new Date().toISOString());
     const canPost = user.role === "charity";
-    const posted = canPost && new URL(req.url, baseUrl).searchParams.get("posted") === "1";
-    return sendPage(res, eventBoard(events, canPost, posted));
+    const posted = canPost && url.searchParams.get("posted") === "1";
+    return sendPage(res, eventBoard(events, canPost, posted, user.name));
   }
 
-  if (pathname === "/charity/post" && (req.method === "GET" || req.method === "POST")) {
+  if (pathname === "/registrations" && req.method === "GET") {
+    if (user.role !== "student") {
+      return sendPage(res, layout("Access denied", `
+        <h1>Student account required</h1>
+        <a href="/events.html">Back to Event Board</a>`), 403);
+    }
+
+    const now = new Date().toISOString();
+    const bookings = db.prepare(`
+      SELECT events.event_id, title, location, starts_at, ends_at
+      FROM registrations
+      JOIN events ON events.event_id = registrations.event_id
+      WHERE registrations.user_id = ? AND events.deleted_at IS NULL
+      ORDER BY starts_at <= ?, starts_at, events.event_id
+    `).all(user.id, now);
+
+    return sendPage(res, myRegistrationsPage(bookings, now, session.postToken));
+  }
+
+  if (cancellingBooking) {
+    if (user.role !== "student") {
+      return sendJson(res, { message: "A student account is required." }, 403);
+    }
+
+    const form = await readForm(req, 4096);
+    if (!form) return sendJson(res, { message: "The form is too large." }, 413);
+    if (form.get("post_token") !== session.postToken) {
+      return sendJson(res, { message: "Reload My Registrations and try again." }, 403);
+    }
+
+    const eventId = form.get("event_id") ?? "";
+    if (!/^[1-9]\d*$/.test(eventId) || !Number.isSafeInteger(Number(eventId))) {
+      return sendJson(res, { message: "Invalid shift ID." }, 400);
+    }
+
+    const result = db.prepare(`
+      DELETE FROM registrations
+      WHERE user_id = ? AND event_id IN (
+        SELECT event_id FROM events WHERE event_id = ? AND deleted_at IS NULL AND starts_at > ?
+      )
+    `).run(user.id, Number(eventId), new Date().toISOString());
+
+    if (result.changes === 0) {
+      return sendJson(res, { message: "This registration is no longer available to cancel." }, 409);
+    }
+
+    return sendJson(res, { message: "Registration cancelled." });
+  }
+
+  if (pathname === "/charity/shifts" && req.method === "GET") {
     if (user.role !== "charity") {
       return sendPage(res, layout("Access denied", `
         <h1>Charity account required</h1>
-        <p>Only charity accounts can post volunteer shifts.</p>
+        <a href="/events.html">Back to Event Board</a>`), 403);
+    }
+
+    const rows = db.prepare(`
+      SELECT events.event_id, title, location, starts_at, ends_at, capacity,
+        students.name AS student_name
+      FROM events
+      LEFT JOIN registrations ON registrations.event_id = events.event_id
+      LEFT JOIN users AS students ON students.user_id = registrations.user_id
+      WHERE events.created_by = ? AND events.deleted_at IS NULL
+      ORDER BY starts_at, events.event_id, students.name COLLATE NOCASE, students.user_id
+    `).all(user.id);
+
+    const shifts = new Map();
+    for (const { student_name, ...shift } of rows) {
+      if (!shifts.has(shift.event_id)) {
+        shifts.set(shift.event_id, { ...shift, studentNames: [] });
+      }
+      if (student_name !== null) {
+        shifts.get(shift.event_id).studentNames.push(student_name);
+      }
+    }
+
+    const notice = url.searchParams.get("notice");
+    return sendPage(res, myPostedShiftsPage([...shifts.values()], session.postToken, notice));
+  }
+
+  const editShift = /^\/charity\/shifts\/([1-9]\d*)\/edit$/.exec(pathname);
+  const deleteShift = /^\/charity\/shifts\/([1-9]\d*)\/delete$/.exec(pathname);
+  const editingOrPosting = (pathname === "/charity/post" || editShift)
+    && (req.method === "GET" || req.method === "POST");
+  const deletingShift = deleteShift && req.method === "POST";
+
+  if (editingOrPosting || deletingShift) {
+    if (user.role !== "charity") {
+      return sendPage(res, layout("Access denied", `
+        <h1>Charity account required</h1>
+        <p>Only charity accounts can post or manage volunteer shifts.</p>
         <a href="/events.html">Back to Event Board</a>`), 403);
     }
 
     const { postToken } = session;
-    if (req.method === "GET") return sendPage(res, charityPostPage(postToken));
+    const eventId = Number((editShift || deleteShift)?.[1]);
+    let shift;
+    if (editShift || deleteShift) {
+      if (Number.isSafeInteger(eventId)) {
+        shift = db.prepare(`
+          SELECT title, description, location, starts_at, ends_at, capacity
+          FROM events WHERE event_id = ? AND created_by = ? AND deleted_at IS NULL
+        `).get(eventId, user.id);
+      }
+
+      if (!shift) {
+        return sendPage(res, layout("Shift not found", `
+          <h1>Shift not found</h1>
+          <a href="/charity/shifts">Back to My Posted Shifts</a>`), 404);
+      }
+    }
+
+    const savedFields = shift ? {
+      ...shift,
+      starts_at: localDateTimeField(new Date(shift.starts_at)),
+      ends_at: localDateTimeField(new Date(shift.ends_at))
+    } : {};
+    const editId = editShift ? eventId : null;
+    if (req.method === "GET") return sendPage(res, charityShiftForm(postToken, savedFields, "", editId));
 
     const form = await readForm(req, 32 * 1024);
-    if (!form) return sendPage(res, charityPostPage(postToken, {}, "The form is too large."), 413);
-    if (form.get("post_token") !== postToken) {
-      return sendPage(res, charityPostPage(postToken, {}, "Reload the form and try again."), 403);
+    if (!form || form.get("post_token") !== postToken) {
+      return sendPage(res, layout("Request could not be saved", `
+        <h1>${form ? "Reload the form and try again." : "The form is too large."}</h1>
+        <a href="/charity/shifts">Back to My Posted Shifts</a>`), form ? 403 : 413);
+    }
+
+    if (deletingShift) {
+      db.prepare(`
+        UPDATE events SET deleted_at = ?
+        WHERE event_id = ? AND created_by = ? AND deleted_at IS NULL
+      `).run(new Date().toISOString(), eventId, user.id);
+      return redirect(res, "/charity/shifts?notice=deleted");
     }
 
     const fields = Object.fromEntries(
       ["title", "description", "location", "starts_at", "ends_at", "capacity"]
         .map((name) => [name, form.get(name)?.trim() ?? ""])
     );
-    const invalid = (message) => sendPage(res, charityPostPage(postToken, fields, message), 400);
+    const invalid = (message) => sendPage(res, charityShiftForm(postToken, fields, message, editId), 400);
 
     if (!fields.title || fields.title.length > 100) return invalid("Enter a title up to 100 characters.");
     if (!fields.description || fields.description.length > 2000) {
@@ -184,10 +303,14 @@ async function handleRequest(req, res) {
     }
     if (!fields.location || fields.location.length > 150) return invalid("Enter a location up to 150 characters.");
 
-    const startsAt = parseEventTime(fields.starts_at);
-    const endsAt = parseEventTime(fields.ends_at);
+    const startUnchanged = shift && fields.starts_at === savedFields.starts_at;
+    const endUnchanged = shift && fields.ends_at === savedFields.ends_at;
+    const startsAt = startUnchanged ? new Date(shift.starts_at) : parseEventTime(fields.starts_at);
+    const endsAt = endUnchanged ? new Date(shift.ends_at) : parseEventTime(fields.ends_at);
     if (!startsAt || !endsAt) return invalid("Enter a valid start and end date and time.");
-    if (startsAt.getTime() <= Date.now()) return invalid("Choose a start time in the future.");
+    if (!startUnchanged && startsAt.getTime() <= Date.now()) {
+      return invalid("Choose a start time in the future.");
+    }
     if (endsAt <= startsAt) return invalid("Choose an end time after the start time.");
 
     const capacity = Number(fields.capacity);
@@ -195,13 +318,31 @@ async function handleRequest(req, res) {
       return invalid("Enter a positive whole number of volunteer places.");
     }
 
+    const shiftValues = [
+      fields.title, fields.description, fields.location, startsAt.toISOString(),
+      endsAt.toISOString(), capacity
+    ];
+
+    if (editShift) {
+      const updated = db.prepare(`
+        UPDATE events SET title = ?, description = ?, location = ?, starts_at = ?, ends_at = ?, capacity = ?
+        WHERE event_id = ? AND created_by = ? AND deleted_at IS NULL
+          AND ? >= (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)
+      `).run(...shiftValues, eventId, user.id, capacity);
+      if (updated.changes === 0) {
+        const exists = db.prepare(`
+          SELECT 1 FROM events WHERE event_id = ? AND created_by = ? AND deleted_at IS NULL
+        `).get(eventId, user.id);
+        if (!exists) return redirect(res, "/charity/shifts");
+        return invalid("Volunteer places cannot be fewer than the current registrations.");
+      }
+      return redirect(res, "/charity/shifts?notice=updated");
+    }
+
     db.prepare(`
       INSERT INTO events (title, description, location, starts_at, ends_at, capacity, created_by)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      fields.title, fields.description, fields.location, startsAt.toISOString(),
-      endsAt.toISOString(), capacity, user.id
-    );
+    `).run(...shiftValues, user.id);
 
     return redirect(res, "/events.html?posted=1");
   }
@@ -216,7 +357,7 @@ async function handleRequest(req, res) {
         SELECT events.*,
           (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id) AS registration_count,
           EXISTS (SELECT 1 FROM registrations WHERE event_id = events.event_id AND user_id = ?) AS is_registered
-        FROM events WHERE event_id = ?
+        FROM events WHERE event_id = ? AND deleted_at IS NULL
       `).get(user.id, eventId);
 
       if (event) return sendPage(res, shiftPage(event, user.role === "student"));
@@ -226,7 +367,7 @@ async function handleRequest(req, res) {
       db.prepare(`
         INSERT INTO registrations (user_id, event_id)
         SELECT ?, event_id FROM events
-        WHERE event_id = ? AND starts_at > ? AND capacity >
+        WHERE event_id = ? AND deleted_at IS NULL AND starts_at > ? AND capacity >
           (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)
         ON CONFLICT (user_id, event_id) DO NOTHING
       `).run(user.id, eventId, new Date().toISOString());
