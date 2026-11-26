@@ -69,7 +69,8 @@ function loginPage(message = "") {
       <input id="password" name="password" type="password"
              autocomplete="current-password" required>
       <button type="submit">Sign in</button>
-    </form>`);
+      </form>
+      <p>New here? <a href="/register">Create an account</a></p>`);
 }
 
 function eventBoard(events, canPost, posted) {
@@ -160,4 +161,36 @@ function shiftPage(event, canRegister) {
     ${registration}`);
 }
 
-module.exports = { layout, loginPage, eventBoard, shiftPage, charityPostPage };
+function registerPage(error = "") {
+  return layout("Create an Account", `
+    <h1>Create an account</h1>
+    ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ""}
+
+    <form action="/register" method="post">
+      <label for="name">Full name</label>
+      <input id="name" name="name" autocomplete="name" maxlength="100" required>
+
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" autocomplete="email"
+            maxlength="254" required>
+
+      <label for="password">Password (at least 8 characters)</label>
+      <input id="password" name="password" type="password"
+            autocomplete="new-password" minlength="8" maxlength="128" required>
+
+      <label for="role">Account type</label>
+      <select id="role" name="role" required>
+        <option value="">Choose an account type</option>
+        <option value="student">Student</option>
+        <option value="charity">Charity worker</option>
+      </select>
+
+      <p><button type="submit">Create Account</button></p>
+    </form>
+
+    <p><a href="/">Back to sign in</a></p>`);
+}
+
+module.exports = {
+  layout, loginPage, eventBoard, shiftPage, charityPostPage, registerPage
+};

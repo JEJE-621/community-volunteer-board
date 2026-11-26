@@ -86,4 +86,4 @@ if (!db.prepare("SELECT 1 FROM events LIMIT 1").get()) {
   );
 }
 
-module.exports = { db, verifyPassword };
+module.exports = { db, verifyPassword, hashPassword };

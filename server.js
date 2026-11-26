@@ -1,7 +1,8 @@
 const http = require("node:http");
 const { randomBytes } = require("node:crypto");
-const { db, verifyPassword } = require("./db");
-const { layout, loginPage, eventBoard, shiftPage, charityPostPage } = require("./pages");
+const { db, verifyPassword, hashPassword } = require("./db");
+const {layout, loginPage, eventBoard, shiftPage, charityPostPage, registerPage
+} = require("./pages");
 
 const host = "127.0.0.1";
 const port = 3001;
@@ -56,8 +57,15 @@ async function handleRequest(req, res) {
 
   if (session && !user) sessions.delete(token);
 
-  if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
-    return user ? redirect(res, homePage(user)) : sendPage(res, loginPage());
+    if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
+      if (user) return redirect(res, homePage(user));
+
+      const registered = new URL(req.url, baseUrl).searchParams.get("registered") === "1";
+
+      return sendPage(
+        res,
+        loginPage(registered ? "Account created. You can now sign in." : "")
+      );
   }
 
   if (req.method === "POST" && pathname === "/login") {
@@ -84,6 +92,49 @@ async function handleRequest(req, res) {
     });
     res.setHeader("Set-Cookie", sessionCookie(newToken, sessionSeconds));
     return redirect(res, homePage(accountUser));
+  }
+
+    if (pathname === "/register" && (req.method === "GET" || req.method === "POST")) {
+    if (user) return redirect(res, homePage(user));
+    if (req.method === "GET") return sendPage(res, registerPage());
+
+    const form = await readForm(req, 8192);
+    if (!form) {
+      return sendPage(res, registerPage("The form is too large."), 413);
+    }
+
+    const name = form.get("name")?.trim() ?? "";
+    const email = form.get("email")?.trim().toLowerCase() ?? "";
+    const password = form.get("password") ?? "";
+    const role = form.get("role");
+
+    if (!name || name.length > 100) {
+      return sendPage(res, registerPage("Enter a name up to 100 characters."), 400);
+    }
+
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return sendPage(res, registerPage("Enter a valid email address."), 400);
+    }
+
+    if (password.length < 8 || password.length > 128) {
+      return sendPage(res, registerPage("Use a password between 8 and 128 characters."), 400);
+    }
+
+    if (role !== "student" && role !== "charity") {
+      return sendPage(res, registerPage("Choose Student or Charity worker."), 400);
+    }
+
+    const result = db.prepare(`
+      INSERT INTO users (name, email, password_hash, role)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT (email) DO NOTHING
+    `).run(name, email, hashPassword(password), role);
+
+    if (result.changes === 0) {
+      return sendPage(res, registerPage("An account already uses that email."), 409);
+    }
+
+    return redirect(res, "/?registered=1");
   }
 
   if (!user) return redirect(res, "/");
