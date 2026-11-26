@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Event Board | Community Volunteer Board</title>
+</head>
+<body>
+  <main>
+    <h1>Event Board</h1>
+    <p>Browse upcoming volunteer opportunities.</p>
+
+    <p id="event-status" role="status">Loading events…</p>
+    <div id="event-list"></div>
+
+    <script>
+      async function loadEvents() {
+        const status = document.querySelector("#event-status");
+        const list = document.querySelector("#event-list");
+
+        try {
+          const response = await fetch("/api/events");
+          if (!response.ok || response.redirected) {
+            throw new Error("Could not load events");
+          }
+
+          const events = await response.json();
+          status.textContent = events.length ? "" : "No upcoming events.";
+
+          for (const event of events) {
+            const card = document.createElement("article");
+            const title = document.createElement("h2");
+            const description = document.createElement("p");
+            const details = document.createElement("p");
+            const link = document.createElement("a");
+
+            const start = new Date(event.starts_at);
+            const end = new Date(event.ends_at);
+            const timeOptions = { hour: "numeric", minute: "2-digit" };
+
+            title.textContent = event.title;
+            description.textContent = event.description;
+            details.textContent = `${start.toLocaleDateString("en-AU")} · ${
+              start.toLocaleTimeString("en-AU", timeOptions)
+            } to ${end.toLocaleTimeString("en-AU", timeOptions)} · ${event.location}`;
+
+            link.textContent = "View Shift Details";
+            link.href = `shift-details.html?id=${event.event_id}`;
+
+            card.append(title, description, details, link);
+            list.append(card);
+          }
+        } catch {
+          status.textContent = "Could not load events. Try signing in again.";
+        }
+      }
+
+      loadEvents();
+    </script>
+  </main>
+</body>
+</html>

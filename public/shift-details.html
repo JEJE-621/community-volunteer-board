@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shift Details | Community Volunteer Board</title>
+</head>
+<body>
+  <main>
+    <a href="events.html">Back to Event Board</a>
+
+    <p id="status" role="status">Loading shift details…</p>
+
+    <section id="shift" hidden>
+      <h1 id="title"></h1>
+      <p id="description"></p>
+
+      <dl>
+        <dt>Date</dt>
+        <dd id="date"></dd>
+
+        <dt>Time</dt>
+        <dd id="time"></dd>
+
+        <dt>Location</dt>
+        <dd id="location"></dd>
+
+        <dt>Total places</dt>
+        <dd id="capacity"></dd>
+      </dl>
+
+      <button type="button" disabled>Register for this shift</button>
+    </section>
+
+    <script>
+      async function loadShift() {
+        const status = document.querySelector("#status");
+        const eventId = new URLSearchParams(window.location.search).get("id");
+
+        if (!eventId) {
+          status.textContent = "Choose an event from the Event Board.";
+          return;
+        }
+
+        try {
+          const response = await fetch(`/api/events/${encodeURIComponent(eventId)}`);
+
+          if (response.status === 404) {
+            status.textContent = "This event could not be found.";
+            return;
+          }
+
+          if (!response.ok || response.redirected) {
+            throw new Error("Could not load shift");
+          }
+
+          const event = await response.json();
+          const start = new Date(event.starts_at);
+          const end = new Date(event.ends_at);
+          const timeOptions = { hour: "numeric", minute: "2-digit" };
+
+          document.querySelector("#title").textContent = event.title;
+          document.querySelector("#description").textContent = event.description;
+          document.querySelector("#date").textContent = start.toLocaleDateString("en-AU");
+          document.querySelector("#time").textContent =
+            `${start.toLocaleTimeString("en-AU", timeOptions)} to ${
+              end.toLocaleTimeString("en-AU", timeOptions)
+            }`;
+          document.querySelector("#location").textContent = event.location;
+          document.querySelector("#capacity").textContent = event.capacity;
+          document.querySelector("#shift").hidden = false;
+          status.textContent = "";
+        } catch {
+          status.textContent = "Could not load shift details.";
+        }
+      }
+
+      loadShift();
+    </script>
+
+  </main>
+</body>
+</html>
