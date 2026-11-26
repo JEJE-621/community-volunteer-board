@@ -5,25 +5,47 @@ const escapeHtml = (text) => String(text)
   .replaceAll('"', "&quot;")
   .replaceAll("'", "&#39;");
 
-function layout(title, content, isLoginPage = false) {
+function layout(title, content, pageClass = "", navigation = "", showThemeSwitch = false) {
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${title} | Community Volunteer Board</title>
+  <script>
+    try {
+      if (localStorage.getItem("volunteer-board-theme") === "dark") {
+        document.documentElement.dataset.theme = "dark";
+      }
+    } catch {
+      // The theme still works for this page when storage is unavailable.
+    }
+  </script>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; display: flow-root; isolation: isolate;
            background: #f1f4e6; color: #20332b; font: 1rem/1.5 system-ui, sans-serif; }
-    body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
                    background: url("/assets/page-background.png") center bottom / cover no-repeat; }
     body.login-page::before { background-image: url("/assets/login-background.png"); }
     @media (max-width: 40rem) and (orientation: portrait) {
       body::before { background-size: 100% auto; }
     }
-    main { width: min(38rem, 100% - 2rem); margin: 3rem auto; background: white;
-           border: 1px solid #d7e3dc; border-radius: 1rem; padding: clamp(1rem, 5vw, 2rem); }
+    main { position: relative; z-index: 1; width: min(38rem, 100% - 2rem); margin: 3rem auto;
+           background: white; border: 1px solid #d7e3dc; border-radius: 1rem;
+           padding: clamp(1rem, 5vw, 2rem); }
+    :is(.login-page, .event-board-page) main {
+      border-color: #849a86;
+      box-shadow: 0 12px 32px rgb(32 51 43 / 12%);
+      color: #0a2518;
+    }
+    .login-page main { background-color: rgb(255 255 255 / 52%); }
+    main.app-panel { width: min(68rem, 100% - 2rem); }
+    .event-board-page main { background-color: rgb(255 255 255 / 36%); }
+    .event-board-page article { border-color: #6c8470; }
+    .login-page input { color: #20332b; background-color: white; }
+    .login-page a { color: #092d1c; }
+    .login-page [role="alert"] { color: #3d130d; }
     h1, h2 { line-height: 1.2; }
     h1 { margin-top: 0.6rem; }
     article { padding: 1rem; margin: 1rem 0; border: 1px solid #d7e3dc; border-radius: .65rem; }
@@ -34,8 +56,20 @@ function layout(title, content, isLoginPage = false) {
     textarea { min-height: 7rem; resize: vertical; }
     .time-fields { display: grid; gap: 0 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .time-fields input { min-width: 0; }
-    .board-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
-    .page-nav { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; justify-content: space-between; }
+    .board-heading, .toolbar { display: flex; flex-wrap: wrap; align-items: center;
+                               justify-content: space-between; gap: .65rem 1rem; }
+    .board-heading h1 { margin-bottom: .6rem; }
+    .site-nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+    .site-nav a { color: inherit; padding: .35rem 0; text-decoration: none; border-bottom: 2px solid transparent; }
+    .site-nav a:hover, .site-nav a[aria-current="page"] { border-bottom-color: currentColor; }
+    .site-nav a[aria-current="page"] { font-weight: 700; }
+    .event-search { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem 1rem; }
+    .event-search a { color: inherit; }
+    .event-query { flex: 1 1 15rem; }
+    .event-query input { margin-bottom: 0; }
+    .available-filter { display: flex; align-items: center; gap: .4rem; min-height: 2.7rem; }
+    .available-filter input { width: 1rem; height: 1rem; margin: 0; accent-color: #225c42; }
+    .availability { font-weight: 700; }
     .time-note { margin: 0 0 .7rem; color: #4d6257; font-size: .9rem; }
     [role="status"] { padding: .7rem 1rem; background: #e9f6ee; border-radius: .35rem; }
     @media (max-width: 34rem) { .time-fields { grid-template-columns: 1fr; } }
@@ -50,18 +84,79 @@ function layout(title, content, isLoginPage = false) {
              padding: clamp(1rem, 5vw, 1.5rem); color: inherit; overflow-wrap: anywhere; }
     dialog::backdrop { background: rgb(25 49 37 / 56%); }
     dialog h2 { margin-top: 0; }
-    .sign-out { background: transparent; color: #225c42; padding: .25rem 0; text-decoration: underline; }
     a { color: #225c42; }
     .button { text-decoration: none; }
     dt { font-weight: 650; }
     dd { margin: 0 0 .6rem; }
     [role="alert"] { color: #9b3022; }
+    .toolbar { margin-bottom: 1rem; }
+    .theme-switch { display: inline-flex; align-items: center; flex: none; gap: .55rem;
+                    margin-inline-start: auto; min-height: 2.25rem; cursor: pointer; }
+    .theme-switch[hidden] { display: none; }
+    :focus-visible { outline: 2px solid #225c42; outline-offset: 3px; }
+
+    :root[data-theme="dark"] { color-scheme: dark; }
+    [data-theme="dark"] body { background: #101b15; color: #e8f3eb; }
+    [data-theme="dark"] body::before { filter: brightness(.42); }
+    [data-theme="dark"] main,
+    [data-theme="dark"] dialog { background-color: #182b21; color: #e8f3eb; border-color: #5c7866; }
+    [data-theme="dark"] :is(.login-page, .event-board-page) main {
+      background-color: rgb(17 37 27 / 85%);
+      box-shadow: 0 12px 32px rgb(0 0 0 / 32%);
+    }
+    [data-theme="dark"] article { border-color: #5c7866; }
+    [data-theme="dark"] :is(input, textarea, select) { background-color: #0e1c14; color: #e8f3eb; border-color: #779684; }
+    [data-theme="dark"] [role="status"] { background-color: #254636; }
+    [data-theme="dark"] [role="alert"] { color: #ffbdb1; }
+    [data-theme="dark"] .time-note { color: #bed5c5; }
+    [data-theme="dark"] a:not(.button) { color: #b7eac4; }
+    [data-theme="dark"] :is(button, .button) { background-color: #a8d9b4; color: #132b1c; }
+    [data-theme="dark"] .danger-button { background-color: #8d352b; color: #fff5f3; }
+    [data-theme="dark"] .secondary-button {
+      background-color: #294737; color: #e8f3eb; border-color: #83a792;
+    }
+    [data-theme="dark"] dialog::backdrop { background: rgb(0 0 0 / 65%); }
+    [data-theme="dark"] :focus-visible { outline-color: #b7eac4; }
+
+    .theme-switch input { appearance: none; position: relative; width: 2.65rem; height: 1.45rem;
+                          border: 1px solid #738f7c; border-radius: 1rem;
+                          margin: 0; padding: 0; background-color: #dce8de; cursor: pointer; }
+    .theme-switch input::after { content: ""; position: absolute; top: 50%; inset-inline-start: .18rem;
+                                 width: .94rem; height: .94rem; border-radius: 50%;
+                                 background-color: #225c42; transform: translateY(-50%); }
+    .theme-switch input:checked { background-color: #225c42; border-color: #a8d9b4; }
+    .theme-switch input:checked::after { inset-inline-start: auto; inset-inline-end: .18rem; background-color: white; }
+    @media (forced-colors: active) {
+      .theme-switch input { appearance: auto; }
+      .theme-switch input::after { display: none; }
+    }
   </style>
 </head>
-<body${isLoginPage ? ' class="login-page"' : ""}>
-  <main>${content}</main>
+<body${pageClass ? ` class="${pageClass}"` : ""}>
+  <main${navigation ? ' class="app-panel"' : ""}>
+    ${navigation ? `<div class="toolbar">
+      ${navigation}
+      ${showThemeSwitch ? `<label class="theme-switch" hidden>
+        <span>Dark mode</span>
+        <input type="checkbox" role="switch">
+      </label>` : ""}
+    </div>` : ""}
+    ${content}
+  </main>
 </body>
 </html>`;
+}
+
+function signedInLayout(title, content, role, activePage, pageClass = "") {
+  const links = [
+    ["/events.html", "Event Board"],
+    role === "charity" ? ["/charity/shifts", "My Posted Shifts"] : ["/registrations", "My Registrations"],
+    ["/profile", "Profile"]
+  ];
+  const navigation = `<nav class="site-nav" aria-label="Main navigation">
+    ${links.map(([href, label]) => `<a href="${href}"${href === activePage ? ' aria-current="page"' : ""}>${label}</a>`).join("")}
+  </nav>`;
+  return layout(title, content, pageClass, navigation, activePage === "/profile");
 }
 
 function shiftSchedule(event) {
@@ -88,7 +183,7 @@ function loginPage(message = "", registered = false) {
              autocomplete="current-password" required>
       <button type="submit">Sign in</button>
     </form>
-    <p>New here? <a href="/register">Create an account</a></p>`, true);
+    <p>New here? <a href="/register">Create an account</a></p>`, "login-page");
 }
 
 function registerPage(message = "", fields = {}) {
@@ -121,28 +216,74 @@ function registerPage(message = "", fields = {}) {
     <p><a href="/">Back to sign in</a></p>`);
 }
 
-function eventBoard(events, canPost, posted, userName) {
-  const cards = events.map((event) => `
-    <article>
+function eventBoard(events, user, posted, { query, availableOnly }) {
+  const cards = events.map((event) => {
+    const spots = event.spots_left;
+    const availability = spots === 0 ? "Full" : `${spots} ${spots === 1 ? "spot" : "spots"} left`;
+    return `<article>
       <h2>${escapeHtml(event.title)}</h2>
       <p>${escapeHtml(event.description)}</p>
       <p>${shiftSchedule(event)} · ${escapeHtml(event.location)}</p>
+      <p class="availability">${availability}</p>
       <a class="button" href="/shifts/${event.event_id}">View Shift Details</a>
-    </article>`).join("");
+    </article>`;
+  }).join("");
 
-  return layout("Event Board", `
+  const filtered = Boolean(query || availableOnly);
+  return signedInLayout("Event Board", `
     <h1>Event Board</h1>
-    <p>Welcome, <strong>${escapeHtml(userName)}</strong>!</p>
-    <p>Browse upcoming volunteer opportunities.</p>
+    <p>Welcome, <strong>${escapeHtml(user.name)}</strong>!</p>
     ${posted ? '<p role="status">Your volunteer shift was published.</p>' : ""}
-    <nav class="board-actions" aria-label="Shift management">
-      ${canPost
-        ? `<a class="button" href="/charity/post">Post a Volunteer Shift</a>
-           <a class="button" href="/charity/shifts">My Posted Shifts</a>`
-        : '<a class="button" href="/registrations">My Registrations</a>'}
-    </nav>
-    ${cards || "<p>No upcoming events.</p>"}
-    <form action="/logout" method="post"><button type="submit">Sign out</button></form>`);
+    <form class="event-search" action="/events.html" method="get" role="search" aria-label="Find volunteer shifts">
+      <div class="event-query">
+        <label for="event-query">Search events</label>
+        <input id="event-query" name="q" type="search" placeholder="Event name or location"
+               maxlength="100" value="${escapeHtml(query)}">
+      </div>
+      <label class="available-filter">
+        <input name="available" type="checkbox" value="1"${availableOnly ? " checked" : ""}> Spots available only
+      </label>
+      <button type="submit">Search</button>
+      ${filtered ? '<a href="/events.html">Clear filters</a>' : ""}
+    </form>
+    ${cards || (filtered ? "<p>No events match your filters.</p>" : "<p>No upcoming events.</p>")}`,
+  user.role, "/events.html", "event-board-page");
+}
+
+function profilePage(account, postToken, { error = "", saved = false, name = account.name } = {}) {
+  return signedInLayout("Profile", `
+    <h1>Profile</h1>
+    ${saved ? '<p role="status">Profile updated.</p>' : ""}
+    ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ""}
+    <dl>
+      <dt>Email address</dt><dd>${escapeHtml(account.email)}</dd>
+      <dt>Account type</dt><dd>${account.role === "charity" ? "Charity worker" : "Student"}</dd>
+    </dl>
+    <form action="/profile" method="post">
+      <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
+      <label for="display-name">Display name</label>
+      <input id="display-name" name="name" autocomplete="name" maxlength="100" value="${escapeHtml(name)}" required>
+      <button type="submit">Save name</button>
+    </form>
+    <form class="shift-actions" action="/logout" method="post">
+      <button class="secondary-button" type="submit">Sign Out</button>
+    </form>
+    <script>
+      const themeControl = document.querySelector(".theme-switch");
+      const themeSwitch = themeControl.querySelector("input");
+      const root = document.documentElement;
+
+      themeSwitch.checked = root.dataset.theme === "dark";
+      themeSwitch.addEventListener("change", () => {
+        root.dataset.theme = themeSwitch.checked ? "dark" : "light";
+        try {
+          localStorage.setItem("volunteer-board-theme", root.dataset.theme);
+        } catch {
+          // The current page still uses the selected theme.
+        }
+      });
+      themeControl.hidden = false;
+    </script>`, account.role, "/profile");
 }
 
 function charityShiftForm(postToken, fields = {}, message = "", eventId = null) {
@@ -150,12 +291,7 @@ function charityShiftForm(postToken, fields = {}, message = "", eventId = null) 
   const action = eventId ? `/charity/shifts/${eventId}/edit` : "/charity/post";
   const value = (name) => escapeHtml(fields[name] ?? "");
   const timezone = escapeHtml(Intl.DateTimeFormat().resolvedOptions().timeZone);
-  return layout(heading, `
-    <nav class="page-nav" aria-label="Account">
-      <a href="/events.html">Back to Event Board</a>
-      <a href="/charity/shifts">My Posted Shifts</a>
-      <form action="/logout" method="post"><button class="sign-out" type="submit">Sign out</button></form>
-    </nav>
+  return signedInLayout(heading, `
     <h1>${heading}</h1>
     ${message ? `<p role="alert">${escapeHtml(message)}</p>` : ""}
     <form action="${action}" method="post">
@@ -187,7 +323,7 @@ function charityShiftForm(postToken, fields = {}, message = "", eventId = null) 
       <input id="capacity" name="capacity" type="number" min="1" step="1" value="${value("capacity")}" required>
 
       <button type="submit">${eventId ? "Save Changes" : "Publish Shift"}</button>
-    </form>`);
+    </form>`, "charity");
 }
 
 function myRegistrationsPage(bookings, now, postToken) {
@@ -202,8 +338,7 @@ function myRegistrationsPage(bookings, now, postToken) {
         : "<p>This shift has already started.</p>"}
     </article>`).join("");
 
-  return layout("My Registrations", `
-    <a href="/events.html">Back to Event Board</a>
+  return signedInLayout("My Registrations", `
     <h1>My Registrations</h1>
     <p id="cancellation-status" role="status" tabindex="-1"></p>
     <div id="bookings" data-post-token="${escapeHtml(postToken)}">${cards}</div>
@@ -266,7 +401,7 @@ function myRegistrationsPage(bookings, now, postToken) {
           button.disabled = false;
         }
       });
-    </script>`);
+    </script>`, "student", "/registrations");
 }
 
 function myPostedShiftsPage(shifts, postToken, notice) {
@@ -289,18 +424,17 @@ function myPostedShiftsPage(shifts, postToken, notice) {
     </article>`;
   }).join("");
 
-  return layout("My Posted Shifts", `
-    <nav class="page-nav" aria-label="Shift management">
-      <a href="/events.html">Back to Event Board</a>
-      <a href="/charity/post">Post a Volunteer Shift</a>
-    </nav>
-    <h1>My Posted Shifts</h1>
+  return signedInLayout("My Posted Shifts", `
+    <div class="board-heading">
+      <h1>My Posted Shifts</h1>
+      <a class="button" href="/charity/post">+ Post a Shift</a>
+    </div>
     ${notice === "updated" ? '<p role="status">Volunteer shift updated.</p>' : ""}
     ${notice === "deleted" ? '<p role="status">Volunteer shift deleted.</p>' : ""}
-    ${cards || "<p>You haven’t posted any shifts yet.</p>"}`);
+    ${cards || "<p>You haven’t posted any shifts yet.</p>"}`, "charity", "/charity/shifts");
 }
 
-function shiftPage(event, canRegister) {
+function shiftPage(event, role) {
   const placesLeft = event.capacity - event.registration_count;
   let registration = "<p>This shift is full.</p>";
 
@@ -309,7 +443,7 @@ function shiftPage(event, canRegister) {
       <p><a href="/registrations">My Registrations</a></p>`;
   } else if (event.starts_at <= new Date().toISOString()) {
     registration = "<p>Registration is closed.</p>";
-  } else if (!canRegister) {
+  } else if (role !== "student") {
     registration = "<p>Students can register for this shift.</p>";
   } else if (placesLeft > 0) {
     registration = `<form action="/shifts/${event.event_id}/register" method="post">
@@ -317,8 +451,7 @@ function shiftPage(event, canRegister) {
     </form>`;
   }
 
-  return layout("Shift Details", `
-    <a href="/events.html">Back to Event Board</a>
+  return signedInLayout("Shift Details", `
     <h1>${escapeHtml(event.title)}</h1>
     <p>${escapeHtml(event.description)}</p>
     <dl>
@@ -326,10 +459,10 @@ function shiftPage(event, canRegister) {
       <dt>Location</dt><dd>${escapeHtml(event.location)}</dd>
       <dt>Places available</dt><dd>${Math.max(0, placesLeft)} of ${event.capacity}</dd>
     </dl>
-    ${registration}`);
+    ${registration}`, role);
 }
 
 module.exports = {
   layout, loginPage, registerPage, eventBoard, shiftPage, charityShiftForm,
-  myRegistrationsPage, myPostedShiftsPage
+  myRegistrationsPage, myPostedShiftsPage, profilePage
 };

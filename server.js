@@ -5,7 +5,7 @@ const path = require("node:path");
 const { db, verifyPassword, hashPassword } = require("./db");
 const {
   layout, loginPage, registerPage, eventBoard, shiftPage, charityShiftForm,
-  myRegistrationsPage, myPostedShiftsPage
+  myRegistrationsPage, myPostedShiftsPage, profilePage
 } = require("./pages");
 
 const host = "127.0.0.1";
@@ -164,14 +164,52 @@ async function handleRequest(req, res) {
     return redirect(res, "/");
   }
 
+  if (pathname === "/profile" && (req.method === "GET" || req.method === "POST")) {
+    const account = db.prepare("SELECT name, email, role FROM users WHERE user_id = ?").get(user.id);
+    if (!account) {
+      sessions.delete(token);
+      res.setHeader("Set-Cookie", sessionCookie("", 0));
+      return redirect(res, "/");
+    }
+
+    const { postToken } = session;
+    if (req.method === "GET") {
+      return sendPage(res, profilePage(account, postToken, { saved: url.searchParams.get("saved") === "1" }));
+    }
+
+    const form = await readForm(req, 4096);
+    if (!form) return sendPage(res, profilePage(account, postToken, { error: "The form is too large." }), 413);
+    if (form.get("post_token") !== postToken) {
+      return sendPage(res, profilePage(account, postToken, { error: "Reload Profile and try again." }), 403);
+    }
+
+    const name = form.get("name")?.trim() ?? "";
+    if (!name || name.length > 100) {
+      return sendPage(res, profilePage(account, postToken, { name, error: "Enter a name up to 100 characters." }), 400);
+    }
+
+    db.prepare("UPDATE users SET name = ? WHERE user_id = ?").run(name, user.id);
+    for (const activeSession of sessions.values()) {
+      if (activeSession.user.id === user.id) activeSession.user.name = name;
+    }
+    return redirect(res, "/profile?saved=1");
+  }
+
   if (req.method === "GET" && pathname === "/events.html") {
+    const query = (url.searchParams.get("q") ?? "").slice(0, 100).trim();
+    const search = query.toLocaleLowerCase("en-AU");
+    const availableOnly = url.searchParams.get("available") === "1";
     const events = db.prepare(`
-      SELECT event_id, title, description, location, starts_at, ends_at
+      SELECT event_id, title, description, location, starts_at, ends_at,
+        MAX(0, capacity - (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)) AS spots_left
       FROM events WHERE deleted_at IS NULL AND starts_at > ? ORDER BY starts_at
-    `).all(new Date().toISOString());
-    const canPost = user.role === "charity";
-    const posted = canPost && url.searchParams.get("posted") === "1";
-    return sendPage(res, eventBoard(events, canPost, posted, user.name));
+    `).all(new Date().toISOString()).filter((event) =>
+      (!availableOnly || event.spots_left > 0) &&
+      (!search || [event.title, event.location].some((value) => value.toLocaleLowerCase("en-AU").includes(search)))
+    );
+
+    const posted = user.role === "charity" && url.searchParams.get("posted") === "1";
+    return sendPage(res, eventBoard(events, user, posted, { query, availableOnly }));
   }
 
   if (pathname === "/registrations" && req.method === "GET") {
@@ -378,7 +416,7 @@ async function handleRequest(req, res) {
         FROM events WHERE event_id = ? AND deleted_at IS NULL
       `).get(user.id, eventId);
 
-      if (event) return sendPage(res, shiftPage(event, user.role === "student"));
+      if (event) return sendPage(res, shiftPage(event, user.role));
     }
 
     if (Number.isSafeInteger(eventId) && req.method === "POST" && shiftPath[2] && user.role === "student") {

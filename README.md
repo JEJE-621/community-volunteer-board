@@ -20,6 +20,10 @@ SQLite is built into Node.js. The app creates its tables and demo accounts when 
 
 Check the spelling in `node server.js`. The file is named **server.js**. In the VS Code Explorer, make sure it is in the folder you opened. If port 3001 is already in use, stop the earlier server in its terminal and run the command again.
 
+## Dark mode
+
+Open **Profile** and use the **Dark mode** switch in the upper-right corner. Your choice applies to all pages and stays saved in the same browser.
+
 ## Create an account
 
 1. Click **Create an account** on the sign-in page.
@@ -29,9 +33,15 @@ Check the spelling in `node server.js`. The file is named **server.js**. In the 
 
 For this classroom prototype, people select their own role when they create an account.
 
+## Navigation and profile
+
+After signing in, use **Event Board**, **My Registrations** (students) or **My Posted Shifts** (charity workers), and **Profile**. Under **Profile**, you can view your email and account type, update your display name, or sign out.
+
+The Event Board shows available spots on each card. Search by event title or location, or select **Spots available only** to hide full events.
+
 ## Post a volunteer shift
 
-1. Sign in with `charity-demo@example.com` and the demo password `VolunteerDemo123!`. Click **Post a Volunteer Shift** on the Event Board.
+1. Sign in with `charity-demo@example.com` and the demo password `VolunteerDemo123!`. Open **My Posted Shifts** and click **+ Post a Shift**.
 2. Enter the event title, description, location, future start time, end time, and number of volunteer places. Use the time zone shown on the form.
 3. Click **Publish Shift**. The new event appears on the Event Board and students can register for it.
 
