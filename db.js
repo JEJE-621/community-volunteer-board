@@ -57,11 +57,11 @@ function addDemoAccount(name, email, password, role) {
   return result.lastInsertRowid;
 }
 
-addDemoAccount("Test Student", "student@example.com", "Demo123", "student");
+addDemoAccount("Test Student", "student@example.com", "VolunteerDemo123!", "student");
 const charityId = addDemoAccount(
   "Riverside Community Group",
-  "charity@example.com",
-  randomBytes(24).toString("hex"),
+  "charity-demo@example.com",
+  "VolunteerDemo123!",
   "charity"
 );
 

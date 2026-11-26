@@ -21,11 +21,19 @@ function layout(title, content) {
     h1 { margin-top: 0.6rem; }
     article { padding: 1rem; margin: 1rem 0; border: 1px solid #d7e3dc; border-radius: .65rem; }
     article h2 { margin-top: 0; }
-    label, input { display: block; }
-    input { width: 100%; margin: .25rem 0 1rem; padding: .6rem; border: 1px solid #677870;
+    label, input, textarea { display: block; }
+    input, textarea { width: 100%; margin: .25rem 0 1rem; padding: .6rem; border: 1px solid #677870;
             border-radius: .35rem; font: inherit; }
+    textarea { min-height: 7rem; resize: vertical; }
+    .time-fields { display: grid; gap: 0 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .time-fields input { min-width: 0; }
+    .page-nav { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; justify-content: space-between; }
+    .time-note { margin: 0 0 .7rem; color: #4d6257; font-size: .9rem; }
+    [role="status"] { padding: .7rem 1rem; background: #e9f6ee; border-radius: .35rem; }
+    @media (max-width: 34rem) { .time-fields { grid-template-columns: 1fr; } }
     button, .button { display: inline-block; border: 0; border-radius: .4rem; padding: .6rem .9rem;
                       background: #225c42; color: white; font: inherit; cursor: pointer; }
+    .sign-out { background: transparent; color: #225c42; padding: .25rem 0; text-decoration: underline; }
     a { color: #225c42; }
     .button { text-decoration: none; }
     dt { font-weight: 650; }
@@ -43,13 +51,16 @@ function shiftSchedule(event) {
   const start = new Date(event.starts_at);
   const end = new Date(event.ends_at);
   const time = new Intl.DateTimeFormat("en-AU", { hour: "numeric", minute: "2-digit" });
-  return `${start.toLocaleDateString("en-AU")} · ${time.format(start)} to ${time.format(end)}`;
+  const startDate = start.toLocaleDateString("en-AU");
+  const endDate = end.toLocaleDateString("en-AU");
+  const endLabel = endDate === startDate ? time.format(end) : `${endDate}, ${time.format(end)}`;
+  return `${startDate} · ${time.format(start)} to ${endLabel}`;
 }
 
 function loginPage(message = "") {
   return layout("Login", `
     <h1>Community Volunteer Board</h1>
-    <p>Sign in to find and register for volunteer shifts.</p>
+    <p>Sign in to find or post volunteer shifts.</p>
     ${message ? `<p role="alert">${escapeHtml(message)}</p>` : ""}
     <form action="/login" method="post">
       <label for="email">Email address</label>
@@ -61,7 +72,7 @@ function loginPage(message = "") {
     </form>`);
 }
 
-function eventBoard(events) {
+function eventBoard(events, canPost, posted) {
   const cards = events.map((event) => `
     <article>
       <h2>${escapeHtml(event.title)}</h2>
@@ -73,8 +84,52 @@ function eventBoard(events) {
   return layout("Event Board", `
     <h1>Event Board</h1>
     <p>Browse upcoming volunteer opportunities.</p>
+    ${posted ? '<p role="status">Your volunteer shift was published.</p>' : ""}
+    ${canPost ? '<a class="button" href="/charity/post">Post a Volunteer Shift</a>' : ""}
     ${cards || "<p>No upcoming events.</p>"}
     <form action="/logout" method="post"><button type="submit">Sign out</button></form>`);
+}
+
+function charityPostPage(postToken, fields = {}, message = "") {
+  const value = (name) => escapeHtml(fields[name] ?? "");
+  const timezone = escapeHtml(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  return layout("Post a Volunteer Shift", `
+    <nav class="page-nav" aria-label="Account">
+      <a href="/events.html">Back to Event Board</a>
+      <form action="/logout" method="post"><button class="sign-out" type="submit">Sign out</button></form>
+    </nav>
+    <h1>Post a Volunteer Shift</h1>
+    ${message ? `<p role="alert">${escapeHtml(message)}</p>` : ""}
+    <form action="/charity/post" method="post">
+      <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
+      <label for="title">Event title</label>
+      <input id="title" name="title" maxlength="100" value="${value("title")}" required>
+
+      <label for="description">Description</label>
+      <textarea id="description" name="description" maxlength="2000" required>${value("description")}</textarea>
+
+      <label for="location">Location</label>
+      <input id="location" name="location" maxlength="150" value="${value("location")}" required>
+
+      <p class="time-note" id="event-timezone">Time zone: ${timezone}</p>
+      <div class="time-fields">
+        <div>
+          <label for="starts_at">Start date and time</label>
+          <input id="starts_at" name="starts_at" type="datetime-local" aria-describedby="event-timezone"
+                 value="${value("starts_at")}" required>
+        </div>
+        <div>
+          <label for="ends_at">End date and time</label>
+          <input id="ends_at" name="ends_at" type="datetime-local" aria-describedby="event-timezone"
+                 value="${value("ends_at")}" required>
+        </div>
+      </div>
+
+      <label for="capacity">Volunteer places</label>
+      <input id="capacity" name="capacity" type="number" min="1" step="1" value="${value("capacity")}" required>
+
+      <button type="submit">Publish Shift</button>
+    </form>`);
 }
 
 function shiftPage(event, canRegister) {
@@ -105,4 +160,4 @@ function shiftPage(event, canRegister) {
     ${registration}`);
 }
 
-module.exports = { layout, loginPage, eventBoard, shiftPage };
+module.exports = { layout, loginPage, eventBoard, shiftPage, charityPostPage };

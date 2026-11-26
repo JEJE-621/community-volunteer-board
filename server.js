@@ -1,7 +1,7 @@
 const http = require("node:http");
 const { randomBytes } = require("node:crypto");
 const { db, verifyPassword } = require("./db");
-const { layout, loginPage, eventBoard, shiftPage } = require("./pages");
+const { layout, loginPage, eventBoard, shiftPage, charityPostPage } = require("./pages");
 
 const host = "127.0.0.1";
 const port = 3001;
@@ -23,6 +23,31 @@ function sessionCookie(token, maxAge) {
   return `volunteer_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
+async function readForm(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size <= limit) chunks.push(chunk);
+  }
+  if (size > limit) return null;
+  return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+}
+
+function homePage(user) {
+  return user.role === "charity" ? "/charity/post" : "/events.html";
+}
+
+function parseEventTime(value) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+
+  // Compare the entered wall time against the parsed value to catch rolled-over dates.
+  const localTime = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return localTime.toISOString().slice(0, 16) === value ? date : null;
+}
+
 async function handleRequest(req, res) {
   const pathname = new URL(req.url, baseUrl).pathname;
   const token = req.headers.cookie?.match(/(?:^|;\s*)volunteer_session=([\da-f]+)(?:;|$)/)?.[1];
@@ -32,19 +57,13 @@ async function handleRequest(req, res) {
   if (session && !user) sessions.delete(token);
 
   if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
-    return user ? redirect(res, "/events.html") : sendPage(res, loginPage());
+    return user ? redirect(res, homePage(user)) : sendPage(res, loginPage());
   }
 
   if (req.method === "POST" && pathname === "/login") {
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size <= 4096) chunks.push(chunk);
-    }
-    if (size > 4096) return sendPage(res, loginPage("The form is too large."), 413);
+    const form = await readForm(req, 4096);
+    if (!form) return sendPage(res, loginPage("The form is too large."), 413);
 
-    const form = new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
     const email = form.get("email")?.trim();
     const password = form.get("password") ?? "";
     const account = email && db.prepare(`
@@ -57,12 +76,14 @@ async function handleRequest(req, res) {
 
     if (token) sessions.delete(token);
     const newToken = randomBytes(32).toString("hex");
+    const accountUser = { id: account.user_id, role: account.role };
     sessions.set(newToken, {
-      user: { id: account.user_id, role: account.role },
+      user: accountUser,
+      postToken: randomBytes(32).toString("hex"),
       expiresAt: Date.now() + sessionSeconds * 1000
     });
     res.setHeader("Set-Cookie", sessionCookie(newToken, sessionSeconds));
-    return redirect(res, "/events.html");
+    return redirect(res, homePage(accountUser));
   }
 
   if (!user) return redirect(res, "/");
@@ -78,7 +99,60 @@ async function handleRequest(req, res) {
       SELECT event_id, title, description, location, starts_at, ends_at
       FROM events WHERE starts_at > ? ORDER BY starts_at
     `).all(new Date().toISOString());
-    return sendPage(res, eventBoard(events));
+    const canPost = user.role === "charity";
+    const posted = canPost && new URL(req.url, baseUrl).searchParams.get("posted") === "1";
+    return sendPage(res, eventBoard(events, canPost, posted));
+  }
+
+  if (pathname === "/charity/post" && (req.method === "GET" || req.method === "POST")) {
+    if (user.role !== "charity") {
+      return sendPage(res, layout("Access denied", `
+        <h1>Charity account required</h1>
+        <p>Only charity accounts can post volunteer shifts.</p>
+        <a href="/events.html">Back to Event Board</a>`), 403);
+    }
+
+    const { postToken } = session;
+    if (req.method === "GET") return sendPage(res, charityPostPage(postToken));
+
+    const form = await readForm(req, 32 * 1024);
+    if (!form) return sendPage(res, charityPostPage(postToken, {}, "The form is too large."), 413);
+    if (form.get("post_token") !== postToken) {
+      return sendPage(res, charityPostPage(postToken, {}, "Reload the form and try again."), 403);
+    }
+
+    const fields = Object.fromEntries(
+      ["title", "description", "location", "starts_at", "ends_at", "capacity"]
+        .map((name) => [name, form.get(name)?.trim() ?? ""])
+    );
+    const invalid = (message) => sendPage(res, charityPostPage(postToken, fields, message), 400);
+
+    if (!fields.title || fields.title.length > 100) return invalid("Enter a title up to 100 characters.");
+    if (!fields.description || fields.description.length > 2000) {
+      return invalid("Enter a description up to 2,000 characters.");
+    }
+    if (!fields.location || fields.location.length > 150) return invalid("Enter a location up to 150 characters.");
+
+    const startsAt = parseEventTime(fields.starts_at);
+    const endsAt = parseEventTime(fields.ends_at);
+    if (!startsAt || !endsAt) return invalid("Enter a valid start and end date and time.");
+    if (startsAt.getTime() <= Date.now()) return invalid("Choose a start time in the future.");
+    if (endsAt <= startsAt) return invalid("Choose an end time after the start time.");
+
+    const capacity = Number(fields.capacity);
+    if (!/^\d+$/.test(fields.capacity) || !Number.isSafeInteger(capacity) || capacity < 1) {
+      return invalid("Enter a positive whole number of volunteer places.");
+    }
+
+    db.prepare(`
+      INSERT INTO events (title, description, location, starts_at, ends_at, capacity, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      fields.title, fields.description, fields.location, startsAt.toISOString(),
+      endsAt.toISOString(), capacity, user.id
+    );
+
+    return redirect(res, "/events.html?posted=1");
   }
 
   const shiftPath = /^\/shifts\/([1-9]\d*)(\/register)?$/.exec(pathname);
