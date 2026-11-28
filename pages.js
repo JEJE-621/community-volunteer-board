@@ -34,15 +34,18 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     main { position: relative; z-index: 1; width: min(38rem, 100% - 2rem); margin: 3rem auto;
            background: white; border: 1px solid #d7e3dc; border-radius: 1rem;
            padding: clamp(1rem, 5vw, 2rem); }
-    :is(.login-page, .event-board-page) main {
+    :is(.login-page main, main.app-panel) {
       border-color: #849a86;
       box-shadow: 0 12px 32px rgb(32 51 43 / 12%);
       color: #0a2518;
     }
     .login-page main { background-color: rgb(255 255 255 / 52%); }
-    main.app-panel { width: min(68rem, 100% - 2rem); }
-    .event-board-page main { background-color: rgb(255 255 255 / 36%); }
-    .event-board-page article { border-color: #6c8470; }
+    main.app-panel {
+      width: min(68rem, 100% - 2rem);
+      background-color: rgb(255 255 255 / 36%);
+    }
+    .app-panel article { border-color: #6c8470; }
+    .app-panel :where(a:not(.button)) { color: #0a2518; }
     .login-page input { color: #20332b; background-color: white; }
     .login-page a { color: #092d1c; }
     .login-page [role="alert"] { color: #3d130d; }
@@ -59,10 +62,6 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     .board-heading, .toolbar { display: flex; flex-wrap: wrap; align-items: center;
                                justify-content: space-between; gap: .65rem 1rem; }
     .board-heading h1 { margin-bottom: .6rem; }
-    .site-nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
-    .site-nav a { color: inherit; padding: .35rem 0; text-decoration: none; border-bottom: 2px solid transparent; }
-    .site-nav a:hover, .site-nav a[aria-current="page"] { border-bottom-color: currentColor; }
-    .site-nav a[aria-current="page"] { font-weight: 700; }
     .event-search { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem 1rem; }
     .event-search a { color: inherit; }
     .event-query { flex: 1 1 15rem; }
@@ -100,7 +99,7 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     [data-theme="dark"] body::before { filter: brightness(.42); }
     [data-theme="dark"] main,
     [data-theme="dark"] dialog { background-color: #182b21; color: #e8f3eb; border-color: #5c7866; }
-    [data-theme="dark"] :is(.login-page, .event-board-page) main {
+    [data-theme="dark"] :is(.login-page main, main.app-panel) {
       background-color: rgb(17 37 27 / 85%);
       box-shadow: 0 12px 32px rgb(0 0 0 / 32%);
     }
@@ -117,6 +116,50 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     }
     [data-theme="dark"] dialog::backdrop { background: rgb(0 0 0 / 65%); }
     [data-theme="dark"] :focus-visible { outline-color: #b7eac4; }
+
+    .site-nav {
+      --nav-ink: #153423;
+      --nav-hover-ink: #134831;
+      --nav-hover-fill: #ecf6ee;
+      --nav-active-ink: #143d29;
+      --nav-active-fill: #d3eedd;
+      --nav-active-hover: #c4e5d0;
+      --nav-active-border: #6b967a;
+      display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .5rem;
+    }
+    [data-theme="dark"] .site-nav {
+      --nav-ink: #d4ecd9;
+      --nav-hover-ink: #f2fff4;
+      --nav-hover-fill: #2d4c3a;
+      --nav-active-ink: #effff3;
+      --nav-active-fill: #365c46;
+      --nav-active-hover: #49765a;
+      --nav-active-border: #9bc7a8;
+    }
+    .site-nav a,
+    [data-theme="dark"] .site-nav a {
+      color: var(--nav-link-ink, var(--nav-ink));
+      border: 1px solid transparent; border-radius: .55rem;
+      padding: .4rem .7rem; text-decoration: none; font-weight: 600;
+      transition: color 150ms ease, background-color 150ms ease, transform 150ms ease;
+    }
+    .site-nav a[aria-current="page"] {
+      --nav-link-ink: var(--nav-active-ink);
+      background-color: var(--nav-active-fill); border-color: var(--nav-active-border);
+    }
+    .site-nav a:is(:hover, :focus-visible) {
+      --nav-link-ink: var(--nav-hover-ink);
+      background-color: var(--nav-hover-fill);
+    }
+    .site-nav a[aria-current="page"]:is(:hover, :focus-visible) {
+      background-color: var(--nav-active-hover);
+    }
+    @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+      .site-nav a:hover { transform: scale(1.06); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .site-nav a { transition: none; }
+    }
 
     .theme-switch input { appearance: none; position: relative; width: 2.65rem; height: 1.45rem;
                           border: 1px solid #738f7c; border-radius: 1rem;
@@ -147,7 +190,7 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
 </html>`;
 }
 
-function signedInLayout(title, content, role, activePage, pageClass = "") {
+function signedInLayout(title, content, role, activePage) {
   const links = [
     ["/events.html", "Event Board"],
     role === "charity" ? ["/charity/shifts", "My Posted Shifts"] : ["/registrations", "My Registrations"],
@@ -156,7 +199,7 @@ function signedInLayout(title, content, role, activePage, pageClass = "") {
   const navigation = `<nav class="site-nav" aria-label="Main navigation">
     ${links.map(([href, label]) => `<a href="${href}"${href === activePage ? ' aria-current="page"' : ""}>${label}</a>`).join("")}
   </nav>`;
-  return layout(title, content, pageClass, navigation, activePage === "/profile");
+  return layout(title, content, "", navigation, activePage === "/profile");
 }
 
 function shiftSchedule(event) {
@@ -247,7 +290,7 @@ function eventBoard(events, user, posted, { query, availableOnly }) {
       ${filtered ? '<a href="/events.html">Clear filters</a>' : ""}
     </form>
     ${cards || (filtered ? "<p>No events match your filters.</p>" : "<p>No upcoming events.</p>")}`,
-  user.role, "/events.html", "event-board-page");
+  user.role, "/events.html");
 }
 
 function profilePage(account, postToken, { error = "", saved = false, name = account.name } = {}) {
