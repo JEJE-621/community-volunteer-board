@@ -39,6 +39,16 @@ After signing in, use **Event Board**, **My Registrations** (students) or **My P
 
 The Event Board shows available spots on each card. Search by event title or location, or select **Spots available only** to hide full events.
 
+## Add sample events
+
+To add six fictional upcoming events to your local Event Board, run this once from your project folder:
+
+```bash
+node seed-demo-events.js
+```
+
+The events start 3 to 14 days after you run the command. They belong to the demo charity and appear under **My Posted Shifts** for that account. Running the command again skips matching shifts that are still upcoming.
+
 ## Post a volunteer shift
 
 1. Sign in with `charity-demo@example.com` and the demo password `VolunteerDemo123!`. Open **My Posted Shifts** and click **+ Post a Shift**.
@@ -48,13 +58,13 @@ The Event Board shows available spots on each card. Search by event title or loc
 ## Register as a student
 
 1. Sign in with `student@example.com` and the demo password `VolunteerDemo123!`.
-2. Open **Community Park Clean-up** by clicking **View Shift Details**.
-3. Click **Register for this shift**. The page confirms the booking and updates the number of places available.
+2. Click an event row on the Event Board to expand its details.
+3. Click **Register for this shift** in the expanded row. It confirms the booking and updates the spot count on the Event Board.
 
 ## Manage shifts and bookings
 
-- **Students.** Open **My Registrations** from the Event Board to see your bookings. For an upcoming shift, click **Cancel registration**. Choose **Confirm cancellation** to free your place, or **Keep my booking**. Both choices keep you on **My Registrations**.
-- **Charity workers.** Open **My Posted Shifts** from the posting page or the Event Board. Each shift you posted shows its registration count and the names of the students who signed up. Click **Edit shift** to update it or **Delete shift** to remove it from the Event Board and student bookings. Existing registrations stay linked when you edit a shift, and capacity cannot be lower than the number of sign-ups.
+- **Students.** Open **My Registrations** from the Event Board to see your bookings. Expand an upcoming shift and click **Cancel registration**. Choose **Confirm cancellation** to free your place, or **Keep my booking**. Both choices keep you on **My Registrations**.
+- **Charity workers.** Open **My Posted Shifts** from the posting page or the Event Board. Expand a shift to see its details and the names of the students who signed up. Click **Edit shift** to update it or **Delete shift** to remove it from the Event Board and student bookings. Existing registrations stay linked when you edit a shift, and capacity cannot be lower than the number of sign-ups.
 
 ## Database
 
@@ -68,7 +78,7 @@ Run these from your existing Git clone:
 
 ```bash
 git status --short
-git add server.js pages.js db.js README.md .gitignore assets/
+git add server.js pages.js db.js seed-demo-events.js README.md .gitignore assets/
 git diff --cached --name-only
 git commit -m "Update Community Volunteer Board"
 git push
@@ -82,6 +92,7 @@ Check the staged list before committing. The ignore rules keep `node_modules/`, 
 |---|---|
 | `server.js` | Handles accounts, sessions, shift posting, bookings, and rosters |
 | `db.js` | Creates and seeds the three SQLite tables |
+| `seed-demo-events.js` | Adds optional upcoming demo events |
 | `pages.js` | Contains the HTML and CSS for the app screens |
 | `assets/` | Contains the sign-in and shared page backgrounds |
 

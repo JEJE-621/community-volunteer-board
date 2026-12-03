@@ -69,6 +69,24 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     .available-filter { display: flex; align-items: center; gap: .4rem; min-height: 2.7rem; }
     .available-filter input { width: 1rem; height: 1rem; margin: 0; accent-color: #225c42; }
     .availability { font-weight: 700; }
+    .event-entry { margin: 1rem 0; }
+    .event-card { border: 1px solid #6c8470; border-radius: .65rem;
+                  transition: background-color 150ms ease, transform 150ms ease, box-shadow 150ms ease; }
+    [data-theme="dark"] .event-card { border-color: #5c7866; }
+    .event-card .event-summary { display: flex; width: 100%; flex-wrap: wrap; align-items: center; gap: .55rem 1rem;
+                                 padding: 1rem; border: 0; border-radius: .65rem; text-align: start;
+                                 background: transparent; color: inherit; }
+    .event-title { flex: 1 1 13rem; margin: 0; font-size: 1.2rem; font-weight: 700; overflow-wrap: anywhere; }
+    .event-card .availability { margin-inline-start: auto; }
+    .event-chevron { width: .55rem; height: .55rem; border: solid currentColor; border-width: 0 2px 2px 0;
+                     margin: 0 .3rem .25rem; transform: rotate(45deg); }
+    .event-summary[aria-expanded="true"] .event-chevron { transform: rotate(225deg); margin-bottom: -.25rem; }
+    .event-details { margin: 0 1rem; padding-bottom: 1rem; border-top: 1px solid #829382; }
+    .event-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .event-entry:not(.hover-paused):hover .event-card {
+      background-color: #d6ebd8; box-shadow: 0 6px 18px rgb(25 49 37 / 15%);
+    }
+    [data-theme="dark"] .event-entry:not(.hover-paused):hover .event-card { background-color: #2d5040; }
     .time-note { margin: 0 0 .7rem; color: #4d6257; font-size: .9rem; }
     [role="status"] { padding: .7rem 1rem; background: #e9f6ee; border-radius: .35rem; }
     @media (max-width: 34rem) { .time-fields { grid-template-columns: 1fr; } }
@@ -111,6 +129,7 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     [data-theme="dark"] a:not(.button) { color: #b7eac4; }
     [data-theme="dark"] :is(button, .button) { background-color: #a8d9b4; color: #132b1c; }
     [data-theme="dark"] .danger-button { background-color: #8d352b; color: #fff5f3; }
+    [data-theme="dark"] .event-card .event-summary { background: transparent; color: inherit; }
     [data-theme="dark"] .secondary-button {
       background-color: #294737; color: #e8f3eb; border-color: #83a792;
     }
@@ -154,11 +173,10 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     .site-nav a[aria-current="page"]:is(:hover, :focus-visible) {
       background-color: var(--nav-active-hover);
     }
-    @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-      .site-nav a:hover { transform: scale(1.06); }
-    }
+    .site-nav a:hover { transform: scale(1.06); }
+    .event-entry:not(.hover-paused):hover .event-card:not(.is-expanded) { transform: scale(1.02); }
     @media (prefers-reduced-motion: reduce) {
-      .site-nav a { transition: none; }
+      .site-nav a, .event-card { transition: none; }
     }
 
     .theme-switch input { appearance: none; position: relative; width: 2.65rem; height: 1.45rem;
@@ -259,17 +277,78 @@ function registerPage(message = "", fields = {}) {
     <p><a href="/">Back to sign in</a></p>`);
 }
 
-function eventBoard(events, user, posted, { query, availableOnly }) {
+function shiftRow(shift, label, content) {
+  const panelId = `event-details-${shift.event_id}`;
+  return `<div class="event-entry" data-shift-url="/shifts/${shift.event_id}">
+    <div class="event-card">
+      <button class="event-summary" type="button" aria-expanded="false" aria-controls="${panelId}">
+        <span class="event-title">${escapeHtml(shift.title)}</span>
+        <span class="availability">${escapeHtml(label)}</span>
+        <span class="event-chevron" aria-hidden="true"></span>
+      </button>
+      <div class="event-details" id="${panelId}" hidden>
+        ${content}
+      </div>
+      <noscript><a href="/shifts/${shift.event_id}">View shift details</a></noscript>
+    </div>
+  </div>`;
+}
+
+function shiftRowDetails(shift, extra = "") {
+  return `<p class="event-description">${escapeHtml(shift.description)}</p>
+    <dl>
+      <dt>Date and time</dt><dd class="event-schedule">${shiftSchedule(shift)}</dd>
+      <dt>Location</dt><dd class="event-location">${escapeHtml(shift.location)}</dd>
+      ${extra}
+    </dl>`;
+}
+
+function createShiftRowBinder() {
+  let closeActiveRow;
+
+  return function bindShiftRow(row, onToggle) {
+    const summary = row.querySelector(".event-summary");
+    const panel = row.querySelector(".event-details");
+    const surface = row.querySelector(".event-card");
+
+    function setExpanded(expanded) {
+      panel.hidden = !expanded;
+      summary.setAttribute("aria-expanded", String(expanded));
+      surface.classList.toggle("is-expanded", expanded);
+      onToggle?.(expanded);
+    }
+
+    function closeRow() {
+      closeActiveRow = undefined;
+      row.classList.add("hover-paused");
+      setExpanded(false);
+    }
+
+    summary.addEventListener("click", () => {
+      if (panel.hidden) {
+        closeActiveRow?.();
+        closeActiveRow = closeRow;
+        setExpanded(true);
+      } else {
+        closeRow();
+      }
+    });
+    row.addEventListener("pointermove", () => row.classList.remove("hover-paused"));
+  };
+}
+
+function eventBoard(events, user, posted, { query, availableOnly, postToken }) {
   const cards = events.map((event) => {
     const spots = event.spots_left;
     const availability = spots === 0 ? "Full" : `${spots} ${spots === 1 ? "spot" : "spots"} left`;
-    return `<article>
-      <h2>${escapeHtml(event.title)}</h2>
-      <p>${escapeHtml(event.description)}</p>
-      <p>${shiftSchedule(event)} · ${escapeHtml(event.location)}</p>
-      <p class="availability">${availability}</p>
-      <a class="button" href="/shifts/${event.event_id}">View Shift Details</a>
-    </article>`;
+    const shiftUrl = `/shifts/${event.event_id}`;
+    return shiftRow(event, availability, `
+      ${shiftRowDetails(event, `<dt>Places available</dt><dd class="event-places">${availability}</dd>`)}
+      <p class="event-status" role="status" tabindex="-1"></p>
+      ${user.role === "student" ? `<form action="${shiftUrl}/register" method="post" hidden>
+        <input type="hidden" name="post_token" value="${escapeHtml(postToken)}">
+        <button type="submit">Register for this shift</button>
+      </form>` : ""}`);
   }).join("");
 
   const filtered = Boolean(query || availableOnly);
@@ -289,7 +368,85 @@ function eventBoard(events, user, posted, { query, availableOnly }) {
       <button type="submit">Search</button>
       ${filtered ? '<a href="/events.html">Clear filters</a>' : ""}
     </form>
-    ${cards || (filtered ? "<p>No events match your filters.</p>" : "<p>No upcoming events.</p>")}`,
+    <div id="event-cards">${cards}</div>
+    <p id="empty-board"${cards ? " hidden" : ""}>${filtered ? "No events match your filters." : "No upcoming events."}</p>
+    <script>
+      (() => {
+        ${createShiftRowBinder}
+        const bindShiftRow = createShiftRowBinder();
+        const cards = document.getElementById("event-cards");
+        const empty = document.getElementById("empty-board");
+        const availableOnly = ${availableOnly};
+
+        for (const card of cards.children) {
+          const panel = card.querySelector(".event-details");
+          const status = card.querySelector(".event-status");
+          const form = card.querySelector("form");
+          const registerButton = form?.querySelector("button");
+          let pending = false;
+          let hideWhenClosed = false;
+
+          function updateVisibility() {
+            if (!panel.hidden || !hideWhenClosed) return;
+            const hadFocus = card.contains(document.activeElement);
+            card.hidden = true;
+            empty.hidden = [...cards.children].some((item) => !item.hidden);
+            if (hadFocus) document.getElementById("event-query").focus();
+          }
+
+          async function refreshShift(register = false) {
+            if (pending) return;
+            pending = true;
+            if (registerButton) registerButton.disabled = true;
+            status.textContent = register ? "Registering…" : "Checking availability…";
+
+            try {
+              const response = await fetch(register ? form.action : card.dataset.shiftUrl, {
+                headers: { Accept: "application/json" },
+                ...(register ? { method: "POST", body: new URLSearchParams(new FormData(form)) } : {})
+              });
+              const shift = await response.json();
+              if (!response.ok) {
+                hideWhenClosed = response.status === 404;
+                if (form) form.hidden = true;
+                status.textContent = shift.message;
+                if (register && !panel.hidden) status.focus();
+                return;
+              }
+
+              card.querySelector(".event-description").textContent = shift.description;
+              card.querySelector(".event-schedule").textContent = shift.schedule;
+              card.querySelector(".event-location").textContent = shift.location;
+              card.querySelector(".event-places").textContent = shift.spots + " of " + shift.capacity;
+              card.querySelector(".availability").textContent = shift.spots === 0
+                ? "Full" : shift.spots + (shift.spots === 1 ? " spot left" : " spots left");
+              hideWhenClosed = shift.closed || (availableOnly && shift.spots === 0);
+              status.textContent = shift.message;
+              if (form) form.hidden = !shift.canRegister;
+              if (register && !shift.canRegister && !panel.hidden) status.focus();
+            } catch {
+              status.textContent = register
+                ? "Could not register for this shift. Try again."
+                : "Could not check availability. Close and reopen this shift to try again.";
+            } finally {
+              pending = false;
+              if (registerButton) registerButton.disabled = false;
+              updateVisibility();
+            }
+          }
+
+          bindShiftRow(card, (opening) => {
+            if (opening) refreshShift();
+            else updateVisibility();
+          });
+
+          form?.addEventListener("submit", (event) => {
+            event.preventDefault();
+            refreshShift(true);
+          });
+        }
+      })();
+    </script>`,
   user.role, "/events.html");
 }
 
@@ -370,16 +527,14 @@ function charityShiftForm(postToken, fields = {}, message = "", eventId = null) 
 }
 
 function myRegistrationsPage(bookings, now, postToken) {
-  const cards = bookings.map((booking) => `
-    <article>
-      <h2><a href="/shifts/${booking.event_id}">${escapeHtml(booking.title)}</a></h2>
-      <p>${shiftSchedule(booking)} · ${escapeHtml(booking.location)}</p>
-      ${booking.starts_at > now
-        ? `<button class="danger-button" type="button" data-event-id="${booking.event_id}">
-            Cancel registration
-          </button>`
-        : "<p>This shift has already started.</p>"}
-    </article>`).join("");
+  const cards = bookings.map((booking) => {
+    const upcoming = booking.starts_at > now;
+    return shiftRow(booking, upcoming ? "Registered" : "Started", `
+      ${shiftRowDetails(booking)}
+      ${upcoming
+        ? `<button class="danger-button" type="button" data-event-id="${booking.event_id}">Cancel registration</button>`
+        : "<p>This shift has already started.</p>"}`);
+  }).join("");
 
   return signedInLayout("My Registrations", `
     <h1>My Registrations</h1>
@@ -404,10 +559,14 @@ function myRegistrationsPage(bookings, now, postToken) {
       const shiftName = document.getElementById("cancel-shift-name");
       let selectedButton;
 
+      ${createShiftRowBinder}
+      const bindShiftRow = createShiftRowBinder();
+      for (const card of bookings.children) bindShiftRow(card);
+
       for (const button of bookings.querySelectorAll("button[data-event-id]")) {
         button.addEventListener("click", () => {
           selectedButton = button;
-          shiftName.textContent = button.closest("article").querySelector("h2").textContent.trim();
+          shiftName.textContent = button.closest(".event-entry").querySelector(".event-title").textContent.trim();
           dialog.returnValue = "";
           dialog.showModal();
         });
@@ -418,7 +577,7 @@ function myRegistrationsPage(bookings, now, postToken) {
         selectedButton = null;
         if (!button || dialog.returnValue !== "confirm") return;
 
-        const card = button.closest("article");
+        const card = button.closest(".event-entry");
         button.disabled = true;
         notice.textContent = "";
 
@@ -451,10 +610,9 @@ function myPostedShiftsPage(shifts, postToken, notice) {
   const cards = shifts.map((shift) => {
     const roster = shift.studentNames.map((name) => `<li>${escapeHtml(name)}</li>`).join("");
 
-    return `<article>
-      <h2><a href="/shifts/${shift.event_id}">${escapeHtml(shift.title)}</a></h2>
-      <p>${shiftSchedule(shift)} · ${escapeHtml(shift.location)}</p>
-      <p>${shift.studentNames.length} of ${shift.capacity} places filled</p>
+    const availability = `${shift.studentNames.length} of ${shift.capacity} filled`;
+    return shiftRow(shift, availability, `
+      ${shiftRowDetails(shift)}
       ${roster ? `<h3>Registered students</h3><ul>${roster}</ul>` : "<p>No students have registered yet.</p>"}
       <div class="shift-actions">
         <a class="button secondary-button" href="/charity/shifts/${shift.event_id}/edit">Edit shift</a>
@@ -464,7 +622,7 @@ function myPostedShiftsPage(shifts, postToken, notice) {
           <button class="danger-button" type="submit">Delete shift</button>
         </form>
       </div>
-    </article>`;
+    `);
   }).join("");
 
   return signedInLayout("My Posted Shifts", `
@@ -474,10 +632,16 @@ function myPostedShiftsPage(shifts, postToken, notice) {
     </div>
     ${notice === "updated" ? '<p role="status">Volunteer shift updated.</p>' : ""}
     ${notice === "deleted" ? '<p role="status">Volunteer shift deleted.</p>' : ""}
-    ${cards || "<p>You haven’t posted any shifts yet.</p>"}`, "charity", "/charity/shifts");
+    <div id="posted-shifts">${cards}</div>
+    ${cards ? "" : "<p>You haven’t posted any shifts yet.</p>"}
+    <script>
+      ${createShiftRowBinder}
+      const bindShiftRow = createShiftRowBinder();
+      for (const row of document.getElementById("posted-shifts").children) bindShiftRow(row);
+    </script>`, "charity", "/charity/shifts");
 }
 
-function shiftPage(event, role) {
+function shiftPage(event, role, postToken) {
   const placesLeft = event.capacity - event.registration_count;
   let registration = "<p>This shift is full.</p>";
 
@@ -490,6 +654,7 @@ function shiftPage(event, role) {
     registration = "<p>Students can register for this shift.</p>";
   } else if (placesLeft > 0) {
     registration = `<form action="/shifts/${event.event_id}/register" method="post">
+      <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
       <button type="submit">Register for this shift</button>
     </form>`;
   }
@@ -506,6 +671,6 @@ function shiftPage(event, role) {
 }
 
 module.exports = {
-  layout, loginPage, registerPage, eventBoard, shiftPage, charityShiftForm,
+  layout, loginPage, registerPage, eventBoard, shiftPage, shiftSchedule, charityShiftForm,
   myRegistrationsPage, myPostedShiftsPage, profilePage
 };

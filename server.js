@@ -4,7 +4,7 @@ const { readFile } = require("node:fs/promises");
 const path = require("node:path");
 const { db, verifyPassword, hashPassword } = require("./db");
 const {
-  layout, loginPage, registerPage, eventBoard, shiftPage, charityShiftForm,
+  layout, loginPage, registerPage, eventBoard, shiftPage, shiftSchedule, charityShiftForm,
   myRegistrationsPage, myPostedShiftsPage, profilePage
 } = require("./pages");
 
@@ -62,9 +62,38 @@ function parseEventTime(value) {
   return localDateTimeField(date) === value ? date : null;
 }
 
+function getShift(eventId, userId) {
+  return db.prepare(`
+    SELECT events.*,
+      (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id) AS registration_count,
+      EXISTS (SELECT 1 FROM registrations WHERE event_id = events.event_id AND user_id = ?) AS is_registered
+    FROM events WHERE event_id = ? AND deleted_at IS NULL
+  `).get(userId, eventId);
+}
+
+function shiftDetails(event, role) {
+  const spots = Math.max(0, event.capacity - event.registration_count);
+  const closed = event.starts_at <= new Date().toISOString();
+  const registered = Boolean(event.is_registered);
+  let message = "";
+  if (registered) message = "You’re registered for this shift.";
+  else if (closed) message = "Registration is closed.";
+  else if (!spots) message = "This shift is full.";
+  else if (role !== "student") message = "Students can register for this shift.";
+
+  return {
+    title: event.title, description: event.description, location: event.location,
+    schedule: shiftSchedule(event), spots, capacity: event.capacity, closed,
+    canRegister: role === "student" && !closed && !registered && spots > 0,
+    message
+  };
+}
+
 async function handleRequest(req, res) {
   const url = new URL(req.url, baseUrl);
   const pathname = url.pathname;
+  const shiftPath = /^\/shifts\/([1-9]\d*)(\/register)?$/.exec(pathname);
+  const shiftJson = shiftPath && req.headers.accept === "application/json";
   const background = backgrounds.get(pathname);
 
   if (background && (req.method === "GET" || req.method === "HEAD")) {
@@ -156,6 +185,7 @@ async function handleRequest(req, res) {
   if (!user && cancellingBooking) {
     return sendJson(res, { message: "Your session has ended. Sign in again to cancel your registration." }, 401);
   }
+  if (!user && shiftJson) return sendJson(res, { message: "Sign in again to continue." }, 401);
   if (!user) return redirect(res, "/");
 
   if (req.method === "POST" && pathname === "/logout") {
@@ -209,7 +239,7 @@ async function handleRequest(req, res) {
     );
 
     const posted = user.role === "charity" && url.searchParams.get("posted") === "1";
-    return sendPage(res, eventBoard(events, user, posted, { query, availableOnly }));
+    return sendPage(res, eventBoard(events, user, posted, { query, availableOnly, postToken: session.postToken }));
   }
 
   if (pathname === "/registrations" && req.method === "GET") {
@@ -221,7 +251,7 @@ async function handleRequest(req, res) {
 
     const now = new Date().toISOString();
     const bookings = db.prepare(`
-      SELECT events.event_id, title, location, starts_at, ends_at
+      SELECT events.event_id, title, description, location, starts_at, ends_at
       FROM registrations
       JOIN events ON events.event_id = registrations.event_id
       WHERE registrations.user_id = ? AND events.deleted_at IS NULL
@@ -269,7 +299,7 @@ async function handleRequest(req, res) {
     }
 
     const rows = db.prepare(`
-      SELECT events.event_id, title, location, starts_at, ends_at, capacity,
+      SELECT events.event_id, title, description, location, starts_at, ends_at, capacity,
         students.name AS student_name
       FROM events
       LEFT JOIN registrations ON registrations.event_id = events.event_id
@@ -403,32 +433,45 @@ async function handleRequest(req, res) {
     return redirect(res, "/events.html?posted=1");
   }
 
-  const shiftPath = /^\/shifts\/([1-9]\d*)(\/register)?$/.exec(pathname);
-
   if (shiftPath) {
     const eventId = Number(shiftPath[1]);
+    const registering = req.method === "POST" && shiftPath[2];
+    const viewing = req.method === "GET" && !shiftPath[2];
 
-    if (Number.isSafeInteger(eventId) && req.method === "GET" && !shiftPath[2]) {
-      const event = db.prepare(`
-        SELECT events.*,
-          (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id) AS registration_count,
-          EXISTS (SELECT 1 FROM registrations WHERE event_id = events.event_id AND user_id = ?) AS is_registered
-        FROM events WHERE event_id = ? AND deleted_at IS NULL
-      `).get(user.id, eventId);
+    if (Number.isSafeInteger(eventId) && (registering || viewing)) {
+      if (registering) {
+        if (user.role !== "student") {
+          return shiftJson
+            ? sendJson(res, { message: "A student account is required." }, 403)
+            : sendPage(res, layout("Access denied", "<h1>Student account required</h1>"), 403);
+        }
+        const form = await readForm(req, 4096);
+        if (!form || sessions.get(token) !== session || session.expiresAt <= Date.now() ||
+            form.get("post_token") !== session.postToken) {
+          const message = "Reload the page and try again.";
+          return shiftJson
+            ? sendJson(res, { message }, 403)
+            : sendPage(res, layout("Registration failed", "<h1>Reload the page and try again.</h1>"), 403);
+        }
 
-      if (event) return sendPage(res, shiftPage(event, user.role));
-    }
+        db.prepare(`
+          INSERT INTO registrations (user_id, event_id)
+          SELECT ?, event_id FROM events
+          WHERE event_id = ? AND deleted_at IS NULL AND starts_at > ? AND capacity >
+            (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)
+          ON CONFLICT (user_id, event_id) DO NOTHING
+        `).run(user.id, eventId, new Date().toISOString());
 
-    if (Number.isSafeInteger(eventId) && req.method === "POST" && shiftPath[2] && user.role === "student") {
-      db.prepare(`
-        INSERT INTO registrations (user_id, event_id)
-        SELECT ?, event_id FROM events
-        WHERE event_id = ? AND deleted_at IS NULL AND starts_at > ? AND capacity >
-          (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)
-        ON CONFLICT (user_id, event_id) DO NOTHING
-      `).run(user.id, eventId, new Date().toISOString());
+        if (!shiftJson) return redirect(res, `/shifts/${eventId}`);
+      }
 
-      return redirect(res, `/shifts/${eventId}`);
+      const event = getShift(eventId, user.id);
+      if (shiftJson && !event) return sendJson(res, { message: "This shift is no longer available." }, 404);
+      if (event) {
+        return shiftJson
+          ? sendJson(res, shiftDetails(event, user.role))
+          : sendPage(res, shiftPage(event, user.role, session.postToken));
+      }
     }
   }
 
