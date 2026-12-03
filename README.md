@@ -1,6 +1,11 @@
 # Community Volunteer Board
 
-A local Node.js and SQLite prototype for organising volunteer shifts. Charities publish, edit, and delete their own shifts and view their sign-ups. Students can book shifts and cancel upcoming bookings. SQLite saves accounts, shifts, and registrations.
+Community Volunteer Board is a local Node.js and SQLite prototype for the MIT107 Startup Studio project. It gives charities one place to post volunteer shifts and gives students a way to find shifts, register, and keep track of their credited hours.
+
+| Account | Main features |
+|---|---|
+| Student | Search and filter the Event Board, register or cancel, join a waitlist, read alerts, and view attendance and credited hours |
+| Charity worker | Create, edit, and delete shifts, see registered students and waitlist counts, and mark attendance after a shift ends |
 
 ## Run in VS Code
 
@@ -35,19 +40,21 @@ For this classroom prototype, people select their own role when they create an a
 
 ## Navigation and profile
 
-After signing in, use **Event Board**, **My Registrations** (students) or **My Posted Shifts** (charity workers), and **Profile**. Under **Profile**, you can view your email and account type, update your display name, or sign out.
+After signing in, use **Event Board**, **My Registrations** (students) or **My Posted Shifts** (charity workers), and **Profile**. Under **Profile**, you can view your email and account type, update your display name, or sign out. The student activity summary shows credited hours, shifts attended, and the next booked shift. The charity summary shows upcoming and completed shifts and registrations for upcoming shifts.
 
-The Event Board shows available spots on each card. Enter a name, location, or keyword and click **Search**. Search includes event descriptions and categories. Select **Spots available only** to hide full events.
+The Event Board shows available spots on each card. Enter a name, location, or keyword and click **Search**. Search includes event descriptions and categories. Use the category dropdown to narrow the results. Select **Spots available only** to hide full events.
 
 ## Add sample events
 
-To add six fictional upcoming events to your local Event Board, run this once from your project folder:
+To add nine fictional upcoming events to your local Event Board, run this from your project folder:
 
 ```bash
 node seed-demo-events.js
 ```
 
-The upcoming events start 3 to 14 days after you run the command. The same command adds **Community Pantry Sorting (Attendance Demo)**, a completed shift with a student already registered. Sign in as the demo charity and expand the shift under **My Posted Shifts** to mark attendance. Running the command again skips matching upcoming shifts and the existing attendance demo.
+The upcoming events start 2 to 14 days after you run the command. To test the waitlist, use **Pantry Donation Sorting**. The first student can register for its only spot, and a second student can join the waitlist.
+
+The same command adds **Community Pantry Sorting (Attendance Demo)**, a completed shift with a student already registered, and three test alerts for `student@example.com`. Sign in as the demo charity and expand the completed shift under **My Posted Shifts** to mark attendance. Running the command again skips matching upcoming shifts, the existing attendance demo, and matching alerts.
 
 ## Post a volunteer shift
 
@@ -69,15 +76,57 @@ The upcoming events start 3 to 14 days after you run the command. The same comma
 ## Categories, waitlists, alerts and attendance
 
 - Choose a category when posting or editing a shift. Filter by category on the Event Board. Existing shifts default to **Other**.
-- Expand a full shift and select **Join waitlist**. A student on the waitlist receives an in-app alert when a spot opens. The alert does not reserve a spot. Register through the shift when space is available, or leave the waitlist under **My Registrations**.
-- Open **Alerts** to see changes to a shift’s schedule or location, cancellations, and waitlist updates. Alerts stay in the application.
+- Expand a full shift and select **Join waitlist**. The charity can see the number waiting beside the shift in **My Posted Shifts**. When a spot opens, the student receives an in-app alert and can register if the spot is still available. Students can leave the waitlist under **My Registrations**.
+- **Alerts** shows the latest 50 messages about schedule or location changes, cancellations, and available spots. The student navbar badge counts all unread alerts and clears when they are all read. Unread messages are highlighted and labelled **New**. **View shift** marks that alert as read, and **←** returns to the list. Use **Mark as read** for a cancelled shift or **Mark all as read** to clear the entire unread count.
 - After a shift ends, the charity can expand it in **My Posted Shifts** and mark each student **Attended** or **Absent**. **My Registrations** totals attended shifts using their scheduled duration. Marking a student absent removes that shift’s credited hours.
+
+## Demo and testing checklist
+
+Run `node seed-demo-events.js` first. Use a regular browser window for the charity and a private window or a separate browser profile for a student. For the waitlist test, create a second student account and switch student accounts or use another browser profile. The documented demo password is `VolunteerDemo123!` for both `charity-demo@example.com` and `student@example.com` on a fresh database.
+
+| Test | Steps | Expected result |
+|---|---|---|
+| Post and find a shift | Publish an upcoming shift as a charity, then search for its title and filter by its category as a student. | The Event Board shows the matching shift and its available places. |
+| Fill a shift and join its waitlist | On a fresh seed, register one student for **Pantry Donation Sorting**, then join its waitlist as a second student. | The charity sees **1 of 1 filled · 1 waiting**. The second student sees the shift under **My Waitlist**. |
+| Free a place | Cancel the first student’s registration and open **Alerts** as the second student. | A highlighted alert appears and the unread count increases. The second student can now register while the spot is available. |
+| Read an alert | Open one demo alert with **View shift**, then use **←** to return. | The opened alert loses its highlight and **New** label. The badge decreases by one, and the other alerts remain unread. |
+| Record attendance | As the demo charity, mark the already-registered student **Attended** on **Community Pantry Sorting (Attendance Demo)**. | The demo student sees **Attended** and **2 hours credited** in **My Registrations**. The credited hours also appear in **Profile**. |
+| Check ownership | Sign in as a different charity and open **My Posted Shifts**. | Its list contains only shifts posted by that account. |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A["Student or charity browser"] -->|HTTP requests| B["Node.js server"]
+    B -->|HTML and CSS| A
+    B -->|Queries and transactions| C["SQLite database"]
+```
+
+`server.js` handles routing, login, sessions, and role checks. `pages.js` renders HTML on the server and includes browser scripts for shift cards, confirmations, and the theme switch. `db.js` creates and updates the database tables. Registration and cancellation use transactions to keep bookings and available places consistent.
 
 ## Database
 
 The server uses `volunteer.db` in the project folder. A fresh database gets demo accounts and a sample shift scheduled for one week after first launch. User accounts are stored with hashed passwords. Accounts, shifts, and bookings persist when you restart the server. Sign-in sessions reset.
 
 To keep your data when moving to a new project folder, stop the server and copy your existing `volunteer.db` beside the new `server.js` before starting it.
+
+| Table | What it stores |
+|---|---|
+| `users` | Each account’s display name, unique email, password hash, and role |
+| `events` | Posted shifts, their schedule, location, category, capacity, and owning charity |
+| `registrations` | One booking per student and shift, with attendance status and credited minutes |
+| `waitlist` | One waitlist entry per student and shift |
+| `alerts` | Messages linked to the recipient and shift, with a timestamp recording when each alert was read |
+
+## Security and prototype limits
+
+- Passwords are hashed with scrypt and a per-password salt. Session IDs are stored in an HttpOnly, SameSite cookie. Signed-in forms such as shift edits and attendance updates use a session token to protect against cross-site requests.
+- The server checks account roles and shift ownership before editing shifts or marking attendance. SQLite uses parameterised queries for user-supplied values.
+- The prototype runs locally over HTTP. Sign-in sessions are held in memory and end when the server restarts. Charity roles are self-selected at sign-up, and alerts are delivered inside the app.
+
+## AI assistance
+
+ChatGPT assisted with feature implementation, debugging, and drafting the demo steps and documentation.
 
 ## Push code to GitHub
 

@@ -6,6 +6,7 @@ const sampleEvents = [
     description: "Sort incoming donations and check expiry dates before restocking the pantry.",
     location: "Community Food Hub",
     category: "Food Relief",
+    demoAlert: "Demo: Try the one-spot shift, Pantry Donation Sorting.",
     daysAhead: 2, hour: 10, durationHours: 1, capacity: 1
   },
   {
@@ -13,6 +14,7 @@ const sampleEvents = [
     description: "Pack books and activity sheets into reading kits for local families.",
     location: "Westside Community Library",
     category: "Education",
+    demoAlert: "Demo: Check the schedule for Library Reading Kit Prep.",
     daysAhead: 4, hour: 14, durationHours: 1, capacity: 2
   },
   {
@@ -20,6 +22,7 @@ const sampleEvents = [
     description: "Move young seedlings into pots and label them for the community garden.",
     location: "Riverside Community Garden",
     category: "Environment",
+    demoAlert: "Demo: Check the meeting location for Seedling Potting.",
     daysAhead: 6, hour: 9, durationHours: 2, capacity: 3
   },
   {
@@ -71,17 +74,37 @@ const charity = db.prepare("SELECT user_id FROM users WHERE email = ? AND role =
 
 if (!charity) throw new Error("The demo charity account is missing.");
 
+const demoStudent = db.prepare("SELECT user_id FROM users WHERE email = ? AND role = 'student'")
+  .get("student@example.com");
+if (!demoStudent) throw new Error("The demo student account is missing.");
+
 const insertEvent = db.prepare(`
   INSERT INTO events (title, description, location, starts_at, ends_at, capacity, created_by, category)
   SELECT ?, ?, ?, ?, ?, ?, ?, ?
   WHERE NOT EXISTS (
     SELECT 1 FROM events
-    WHERE created_by = ? AND title = ? AND location = ? AND starts_at > ?
+    WHERE created_by = ? AND title = ? AND location = ? AND starts_at > ? AND deleted_at IS NULL
+  )
+`);
+
+const insertDemoAlert = db.prepare(`
+  WITH demo_event AS (
+    SELECT event_id FROM events
+    WHERE created_by = :charityId AND title = :title AND location = :location
+      AND deleted_at IS NULL AND starts_at > :now
+    ORDER BY event_id DESC LIMIT 1
+  )
+  INSERT INTO alerts (user_id, event_id, message)
+  SELECT :studentId, demo_event.event_id, :message FROM demo_event
+  WHERE NOT EXISTS (
+    SELECT 1 FROM alerts
+    WHERE alerts.event_id = demo_event.event_id AND user_id = :studentId AND message = :message
   )
 `);
 
 const now = new Date();
 let added = 0;
+let addedAlerts = 0;
 transaction(() => {
   for (const event of sampleEvents) {
     const start = new Date(now);
@@ -96,6 +119,12 @@ transaction(() => {
       charity.user_id, event.title, event.location, now.toISOString()
     );
     added += result.changes;
+    if (event.demoAlert) {
+      addedAlerts += insertDemoAlert.run({
+        studentId: demoStudent.user_id, charityId: charity.user_id,
+        title: event.title, location: event.location, now: now.toISOString(), message: event.demoAlert
+      }).changes;
+    }
   }
   const demoTitle = "Community Pantry Sorting (Attendance Demo)";
   const demoExists = db.prepare(`
@@ -104,11 +133,6 @@ transaction(() => {
   `).get(demoTitle, charity.user_id);
 
   if (!demoExists) {
-    const demoStudent = db.prepare(
-      "SELECT user_id FROM users WHERE email = ? AND role = 'student'"
-    ).get("student@example.com");
-    if (!demoStudent) throw new Error("The demo student account is missing.");
-
     const hour = 60 * 60 * 1000;
     const startsAt = new Date(now.getTime() - 26 * hour).toISOString();
     const endsAt = new Date(now.getTime() - 24 * hour).toISOString();
@@ -124,3 +148,4 @@ transaction(() => {
 });
 
 console.log(`Added ${added} demo events. Open or refresh the Event Board to see them.`);
+console.log(`Added ${addedAlerts} demo alerts for student@example.com.`);

@@ -17,12 +17,6 @@ const backgrounds = new Map([
   ["/assets/login-background.png", "login-background.png"],
   ["/assets/page-background.png", "page-background.png"]
 ]);
-const shiftOrigins = new Map([
-  ["alerts", { href: "/alerts", label: "Alerts" }],
-  ["registrations", { href: "/registrations", label: "My Registrations" }],
-  ["posted", { href: "/charity/shifts", label: "My Posted Shifts" }],
-  ["profile", { href: "/profile", label: "Profile" }]
-]);
 
 function redirect(res, location) {
   res.writeHead(303, { Location: location });
@@ -158,6 +152,12 @@ function getProfileActivity(userId, role) {
   return { ...totals, nextShift };
 }
 
+function getUnreadAlertCount(user) {
+  if (user.role !== "student") return 0;
+  return db.prepare("SELECT COUNT(*) AS unread FROM alerts WHERE user_id = ? AND read_at IS NULL")
+    .get(user.id).unread;
+}
+
 async function handleRequest(req, res) {
   const url = new URL(req.url, baseUrl);
   const pathname = url.pathname;
@@ -273,7 +273,8 @@ async function handleRequest(req, res) {
 
     const { postToken } = session;
     const renderProfile = (options, status) => sendPage(
-      res, profilePage(account, postToken, getProfileActivity(user.id, account.role), options), status
+      res, profilePage(account, postToken, getProfileActivity(user.id, account.role),
+        { ...options, unreadAlerts: getUnreadAlertCount(user) }), status
     );
     if (req.method === "GET") {
       return renderProfile({ saved: url.searchParams.get("saved") === "1" });
@@ -302,7 +303,7 @@ async function handleRequest(req, res) {
       SELECT alerts.*, events.deleted_at FROM alerts JOIN events USING (event_id)
       WHERE alerts.user_id = ? ORDER BY alert_id DESC LIMIT 50
     `).all(user.id);
-    return sendPage(res, alertsPage(alerts, session.postToken));
+    return sendPage(res, alertsPage(alerts, session.postToken, getUnreadAlertCount(user)));
   }
 
   if (user.role === "student" && pathname === "/alerts/read" && req.method === "POST") {
@@ -350,7 +351,9 @@ async function handleRequest(req, res) {
     });
 
     const posted = user.role === "charity" && url.searchParams.get("posted") === "1";
-    return sendPage(res, eventBoard(events, user, posted, { query, availableOnly, category, postToken: session.postToken }));
+    return sendPage(res, eventBoard(events, user, posted, {
+      query, availableOnly, category, postToken: session.postToken, unreadAlerts: getUnreadAlertCount(user)
+    }));
   }
 
   if (pathname === "/registrations" && req.method === "GET") {
@@ -376,7 +379,7 @@ async function handleRequest(req, res) {
       ORDER BY events.starts_at, events.event_id
     `).all(user.id, now);
 
-    return sendPage(res, myRegistrationsPage(bookings, now, session.postToken, waiting));
+    return sendPage(res, myRegistrationsPage(bookings, now, session.postToken, waiting, getUnreadAlertCount(user)));
   }
 
   if (cancellingBooking) {
@@ -619,9 +622,8 @@ async function handleRequest(req, res) {
     const viewing = req.method === "GET" && !shiftPath[2];
 
     if (Number.isSafeInteger(eventId) && (registering || viewing)) {
-      const from = url.searchParams.get("from");
-      const origin = shiftOrigins.get(from);
-      const originQuery = origin ? `?from=${from}` : "";
+      const fromAlerts = user.role === "student" && url.searchParams.get("from") === "alerts";
+      const originQuery = fromAlerts ? "?from=alerts" : "";
       if (registering) {
         if (user.role !== "student") {
           return shiftJson
@@ -674,9 +676,10 @@ async function handleRequest(req, res) {
       if (event) {
         return shiftJson
           ? sendJson(res, shiftDetails(event, user.role))
-          : sendPage(res, shiftPage(event, user.role, session.postToken, shiftDetails(event, user.role), origin, originQuery));
+          : sendPage(res, shiftPage(event, user.role, session.postToken, shiftDetails(event, user.role),
+            fromAlerts, getUnreadAlertCount(user)));
       }
-      if (origin) return redirect(res, origin.href);
+      if (fromAlerts) return redirect(res, "/alerts");
     }
   }
 

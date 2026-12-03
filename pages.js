@@ -60,6 +60,7 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     h1 { margin-top: 0.6rem; }
     article { padding: 1rem; margin: 1rem 0; border: 1px solid #d7e3dc; border-radius: .65rem; }
     article h2 { margin-top: 0; }
+    .app-panel .alert-unread { background-color: #e1f2e7; border-inline-start: .35rem solid #2c7850; }
     label, input, textarea, select { display: block; }
     input, textarea, select { width: 100%; margin: .25rem 0 1rem; padding: .6rem; border: 1px solid #677870;
             border-radius: .35rem; font: inherit; }
@@ -117,8 +118,8 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
                         gap: .5rem 1.25rem; }
     [role="alert"] { color: #9b3022; }
     .toolbar { margin-bottom: 1rem; }
-    .back-link { display: inline-block; margin-bottom: .5rem; font-weight: 600; }
-    .back-link[hidden] { display: none; }
+    .alert-return { display: inline-grid; place-items: center; min-width: 2.75rem; min-height: 2.75rem;
+                    font-size: 1.4rem; text-decoration: none; }
     .theme-switch { display: inline-flex; align-items: center; flex: none; gap: .55rem;
                     margin-inline-start: auto; min-height: 2.25rem; cursor: pointer; }
     .theme-switch[hidden] { display: none; }
@@ -134,6 +135,7 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
       box-shadow: 0 12px 32px rgb(0 0 0 / 32%);
     }
     [data-theme="dark"] article { border-color: #5c7866; }
+    [data-theme="dark"] .app-panel .alert-unread { background-color: #254636; border-inline-start-color: #a8d9b4; }
     [data-theme="dark"] :is(input, textarea, select) { background-color: #0e1c14; color: #e8f3eb; border-color: #779684; }
     [data-theme="dark"] [role="status"] { background-color: #254636; }
     [data-theme="dark"] [role="alert"] { color: #ffbdb1; }
@@ -186,6 +188,11 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
       background-color: var(--nav-active-hover);
     }
     .site-nav a:hover { transform: scale(1.06); }
+    .alert-count {
+      display: inline-block; margin-inline-start: .3rem; padding-inline: .4rem;
+      border-radius: 1rem; font-size: .85em; font-variant-numeric: tabular-nums;
+      background: var(--nav-active-fill); color: var(--nav-active-ink);
+    }
     .event-entry:not(.hover-paused):hover .event-card:not(.is-expanded) { transform: scale(1.02); }
     @media (prefers-reduced-motion: reduce) {
       .site-nav a, .event-card { transition: none; }
@@ -220,26 +227,7 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
 </html>`;
 }
 
-function bindPageBackLink() {
-  const link = document.getElementById("page-back");
-  if (!document.referrer || history.length < 2) return;
-
-  const previous = new URL(document.referrer);
-  const appPage = /^(?:\/(?:events\.html|registrations|alerts|profile|charity\/post|charity\/shifts)|\/shifts\/[1-9]\d*|\/charity\/shifts\/[1-9]\d*\/edit)$/;
-  if (previous.origin !== location.origin || !appPage.test(previous.pathname) ||
-      previous.pathname === location.pathname) return;
-
-  link.href = previous.href;
-  link.hidden = false;
-  link.querySelector(".back-label").textContent = "Back";
-  link.addEventListener("click", (event) => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    history.back();
-  });
-}
-
-function signedInLayout(title, content, role, activePage, back = { href: "/events.html", label: "Event Board" }) {
+function signedInLayout(title, content, role, activePage, unreadAlerts = 0) {
   const links = [
     ["/events.html", "Event Board"],
     role === "charity" ? ["/charity/shifts", "My Posted Shifts"] : ["/registrations", "My Registrations"],
@@ -247,14 +235,14 @@ function signedInLayout(title, content, role, activePage, back = { href: "/event
     ["/profile", "Profile"]
   ];
   const navigation = `<nav class="site-nav" aria-label="Main navigation">
-    ${links.map(([href, label]) => `<a href="${href}"${href === activePage ? ' aria-current="page"' : ""}>${label}</a>`).join("")}
+    ${links.map(([href, label]) => {
+      const showCount = href === "/alerts" && unreadAlerts > 0;
+      const alertLabel = showCount ? ` aria-label="Alerts, ${unreadAlerts} unread"` : "";
+      const badge = showCount ? ` <span class="alert-count" aria-hidden="true">${unreadAlerts}</span>` : "";
+      return `<a href="${href}"${href === activePage ? ' aria-current="page"' : ""}${alertLabel}>${label}${badge}</a>`;
+    }).join("")}
   </nav>`;
-  const backLink = back ? `
-    <a id="page-back" class="back-link" href="${back.href}"${activePage === back.href ? " hidden" : ""}>
-      <span aria-hidden="true">←</span> <span class="back-label">Back to ${back.label}</span>
-    </a>
-    <script>(${bindPageBackLink})();</script>` : "";
-  return layout(title, backLink + content, "", navigation, activePage === "/profile");
+  return layout(title, content, "", navigation, activePage === "/profile");
 }
 
 function categoryOptions(selected) {
@@ -324,7 +312,7 @@ function registerPage(message = "", fields = {}) {
     <p><a href="/">Back to sign in</a></p>`);
 }
 
-function shiftRow(shift, label, content, originQuery = "") {
+function shiftRow(shift, label, content) {
   const panelId = `event-details-${shift.event_id}`;
   return `<div class="event-entry" data-shift-url="/shifts/${shift.event_id}">
     <div class="event-card">
@@ -336,7 +324,7 @@ function shiftRow(shift, label, content, originQuery = "") {
       <div class="event-details" id="${panelId}" hidden>
         ${content}
       </div>
-      <noscript><a href="/shifts/${shift.event_id}${originQuery}">View shift details</a></noscript>
+      <noscript><a href="/shifts/${shift.event_id}">View shift details</a></noscript>
     </div>
   </div>`;
 }
@@ -400,7 +388,7 @@ function timedNotice(message, parameter) {
     </script>`;
 }
 
-function eventBoard(events, user, posted, { query, availableOnly, category = "", postToken }) {
+function eventBoard(events, user, posted, { query, availableOnly, category = "", postToken, unreadAlerts }) {
   const cards = events.map((event) => {
     const spots = event.spots_left;
     const availability = spots === 0 ? "Full" : `${spots} ${spots === 1 ? "spot" : "spots"} left`;
@@ -530,10 +518,10 @@ function eventBoard(events, user, posted, { query, availableOnly, category = "",
         }
       })();
     </script>`,
-  user.role, "/events.html");
+  user.role, "/events.html", unreadAlerts);
 }
 
-function profilePage(account, postToken, activity, { error = "", saved = false, name = account.name } = {}) {
+function profilePage(account, postToken, activity, { error = "", saved = false, name = account.name, unreadAlerts } = {}) {
   const { nextShift } = activity;
   const activityDetails = account.role === "charity" ? `
     <div><dt>Upcoming shifts</dt><dd>${activity.upcoming}</dd></div>
@@ -542,7 +530,7 @@ function profilePage(account, postToken, activity, { error = "", saved = false, 
     <div><dt>Total volunteer hours</dt><dd>${formatHours(activity.credited_minutes)}</dd></div>
     <div><dt>Shifts attended</dt><dd>${activity.attended}</dd></div>
     <div><dt>Next booked shift</dt><dd>${nextShift ? `
-      <a href="/shifts/${nextShift.event_id}?from=profile">${escapeHtml(nextShift.title)}</a><br>
+      <a href="/shifts/${nextShift.event_id}">${escapeHtml(nextShift.title)}</a><br>
       ${shiftSchedule(nextShift)}<br>
       ${escapeHtml(nextShift.location)}` : "No upcoming bookings."}</dd></div>`;
 
@@ -582,7 +570,7 @@ function profilePage(account, postToken, activity, { error = "", saved = false, 
         }
       });
       themeControl.hidden = false;
-    </script>`, account.role, "/profile");
+    </script>`, account.role, "/profile", unreadAlerts);
 }
 
 function charityShiftForm(postToken, fields = {}, message = "", eventId = null) {
@@ -628,21 +616,21 @@ function charityShiftForm(postToken, fields = {}, message = "", eventId = null) 
       <input id="capacity" name="capacity" type="number" min="1" step="1" value="${value("capacity")}" required>
 
       <button type="submit">${eventId ? "Save Changes" : "Publish Shift"}</button>
-    </form>`, "charity", undefined, { href: "/charity/shifts", label: "My Posted Shifts" });
+    </form>`, "charity");
 }
 
-function myRegistrationsPage(bookings, now, postToken, waiting = []) {
+function myRegistrationsPage(bookings, now, postToken, waiting = [], unreadAlerts) {
   const minutes = bookings.reduce((total, booking) => total + (booking.credited_minutes ?? 0), 0);
   const waitlistCards = waiting.map((shift) => shiftRow(shift, "Waitlisted", `
     ${shiftRowDetails(shift)}
     <div class="shift-actions">
-      <a class="button secondary-button" href="/shifts/${shift.event_id}?from=registrations">Check availability</a>
+      <a class="button secondary-button" href="/shifts/${shift.event_id}">Check availability</a>
       <form action="/shifts/${shift.event_id}/leave-waitlist" method="post">
         <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
         <input name="return_to" type="hidden" value="registrations">
         <button type="submit">Leave waitlist</button>
       </form>
-    </div>`, "?from=registrations")).join("");
+    </div>`)).join("");
   const cards = bookings.map((booking) => {
     const upcoming = !booking.deleted_at && booking.starts_at > now;
     const label = booking.attendance === "attended" ? "Attended"
@@ -652,8 +640,7 @@ function myRegistrationsPage(bookings, now, postToken, waiting = []) {
     return shiftRow(booking, label, `
       ${shiftRowDetails(booking)}
       ${booking.attendance === "attended" ? `<p><strong>${formatHours(booking.credited_minutes)} hours credited</strong></p>` : ""}
-      ${upcoming ? `<button class="danger-button" type="button" data-event-id="${booking.event_id}">Cancel registration</button>` : ""}`,
-    "?from=registrations");
+      ${upcoming ? `<button class="danger-button" type="button" data-event-id="${booking.event_id}">Cancel registration</button>` : ""}`);
   }).join("");
 
   return signedInLayout("My Registrations", `
@@ -730,7 +717,7 @@ function myRegistrationsPage(bookings, now, postToken, waiting = []) {
           button.disabled = false;
         }
       });
-    </script>`, "student", "/registrations");
+    </script>`, "student", "/registrations", unreadAlerts);
 }
 
 function myPostedShiftsPage(shifts, postToken, notice) {
@@ -762,7 +749,7 @@ function myPostedShiftsPage(shifts, postToken, notice) {
           <button class="danger-button" type="submit">Delete shift</button>
         </form>
       </div>
-    `, "?from=posted");
+    `);
   }).join("");
 
   return signedInLayout("My Posted Shifts", `
@@ -783,7 +770,7 @@ function myPostedShiftsPage(shifts, postToken, notice) {
     </script>`, "charity", "/charity/shifts");
 }
 
-function alertsPage(alerts, postToken) {
+function alertsPage(alerts, postToken, unreadAlerts) {
   const entries = alerts.map((alert) => {
     const action = alert.read_at
       ? (alert.deleted_at ? "" : `<a href="/shifts/${alert.event_id}?from=alerts">View shift</a>`)
@@ -792,7 +779,7 @@ function alertsPage(alerts, postToken) {
         <input name="alert_id" type="hidden" value="${alert.alert_id}">
         <button class="secondary-button" type="submit">${alert.deleted_at ? "Mark as read" : "View shift"}</button>
       </form>`;
-    return `<article>
+    return `<article${alert.read_at ? "" : ' class="alert-unread"'}>
       <p>${alert.read_at ? "" : "<strong>New</strong> · "}${escapeHtml(alert.message)}</p>
       ${action}
     </article>`;
@@ -800,26 +787,31 @@ function alertsPage(alerts, postToken) {
 
   return signedInLayout("Alerts", `
     <h1>Alerts</h1>
-    ${alerts.some((alert) => !alert.read_at) ? `<form action="/alerts/read" method="post">
+    ${unreadAlerts > 0 ? `<form action="/alerts/read" method="post">
       <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
       <button type="submit">Mark all as read</button>
     </form>` : ""}
-    ${entries || "<p>You have no shift alerts yet.</p>"}`, "student", "/alerts");
+    ${entries || "<p>You have no shift alerts yet.</p>"}
+    <script>
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted) window.location.reload();
+      });
+    </script>`, "student", "/alerts", unreadAlerts);
 }
 
-function shiftPage(event, role, postToken, details,
-  back = { href: "/events.html", label: "Event Board" }, originQuery = "") {
+function shiftPage(event, role, postToken, details, fromAlerts, unreadAlerts) {
+  const originQuery = fromAlerts ? "?from=alerts" : "";
   const registration = details.action ? `<form action="/shifts/${event.event_id}/${details.action}${originQuery}" method="post">
       <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
       <button type="submit">${shiftActions[details.action]}</button>
     </form>` : "";
 
   return signedInLayout("Shift Details", `
-    <a class="back-link" href="${back.href}"><span aria-hidden="true">←</span> Back to ${back.label}</a>
+    ${fromAlerts ? '<a class="alert-return" href="/alerts" aria-label="Return to Alerts">←</a>' : ""}
     <h1>${escapeHtml(event.title)}</h1>
     ${shiftRowDetails(event, `<dt>Places available</dt><dd>${details.spots} of ${details.capacity}</dd>`)}
     ${details.message ? `<p>${escapeHtml(details.message)}</p>` : ""}
-    ${registration}`, role, undefined, null);
+    ${registration}`, role, undefined, unreadAlerts);
 }
 
 module.exports = {
