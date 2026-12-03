@@ -113,6 +113,8 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     .button { text-decoration: none; }
     dt { font-weight: 650; }
     dd { margin: 0 0 .6rem; }
+    .profile-activity { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+                        gap: .5rem 1.25rem; }
     [role="alert"] { color: #9b3022; }
     .toolbar { margin-bottom: 1rem; }
     .theme-switch { display: inline-flex; align-items: center; flex: none; gap: .55rem;
@@ -505,7 +507,19 @@ function eventBoard(events, user, posted, { query, availableOnly, category = "",
   user.role, "/events.html");
 }
 
-function profilePage(account, postToken, { error = "", saved = false, name = account.name } = {}) {
+function profilePage(account, postToken, activity, { error = "", saved = false, name = account.name } = {}) {
+  const { nextShift } = activity;
+  const activityDetails = account.role === "charity" ? `
+    <div><dt>Upcoming shifts</dt><dd>${activity.upcoming}</dd></div>
+    <div><dt>Completed shifts</dt><dd>${activity.completed}</dd></div>
+    <div><dt>Upcoming registrations</dt><dd>${activity.upcoming_registrations}</dd></div>` : `
+    <div><dt>Total volunteer hours</dt><dd>${formatHours(activity.credited_minutes)}</dd></div>
+    <div><dt>Shifts attended</dt><dd>${activity.attended}</dd></div>
+    <div><dt>Next booked shift</dt><dd>${nextShift ? `
+      <a href="/shifts/${nextShift.event_id}">${escapeHtml(nextShift.title)}</a><br>
+      ${shiftSchedule(nextShift)}<br>
+      ${escapeHtml(nextShift.location)}` : "No upcoming bookings."}</dd></div>`;
+
   return signedInLayout("Profile", `
     <h1>Profile</h1>
     ${saved ? '<p role="status">Profile updated.</p>' : ""}
@@ -514,6 +528,10 @@ function profilePage(account, postToken, { error = "", saved = false, name = acc
       <dt>Email address</dt><dd>${escapeHtml(account.email)}</dd>
       <dt>Account type</dt><dd>${account.role === "charity" ? "Charity worker" : "Student"}</dd>
     </dl>
+    <section aria-labelledby="profile-activity-heading">
+      <h2 id="profile-activity-heading">Activity Summary</h2>
+      <dl class="profile-activity">${activityDetails}</dl>
+    </section>
     <form action="/profile" method="post">
       <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
       <label for="display-name">Display name</label>
@@ -703,7 +721,10 @@ function myPostedShiftsPage(shifts, postToken, notice) {
     </li>`).join("");
 
     const availability = `${shift.students.length} of ${shift.capacity} filled`;
-    return shiftRow(shift, availability, `
+    const waiting = shift.starts_at > now && shift.waitlist_count > 0
+      ? ` · ${shift.waitlist_count} waiting`
+      : "";
+    return shiftRow(shift, availability + waiting, `
       ${shiftRowDetails(shift)}
       ${roster ? `<h3>Registered students</h3><ul>${roster}</ul>` : "<p>No students have registered yet.</p>"}
       <div class="shift-actions">

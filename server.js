@@ -126,6 +126,32 @@ function eventSearchWords(value) {
     .match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
+function getProfileActivity(userId, role) {
+  const now = new Date().toISOString();
+  if (role === "charity") {
+    return db.prepare(`
+      SELECT COUNT(*) FILTER (WHERE starts_at > :now) AS upcoming,
+        COUNT(*) FILTER (WHERE ends_at <= :now) AS completed,
+        (SELECT COUNT(*) FROM registrations JOIN events USING (event_id)
+         WHERE events.created_by = :userId AND events.deleted_at IS NULL
+           AND events.starts_at > :now) AS upcoming_registrations
+      FROM events WHERE created_by = :userId AND deleted_at IS NULL
+    `).get({ now, userId });
+  }
+
+  const totals = db.prepare(`
+    SELECT COUNT(*) AS attended, COALESCE(SUM(credited_minutes), 0) AS credited_minutes
+    FROM registrations WHERE user_id = ? AND attendance = 'attended'
+  `).get(userId);
+  const nextShift = db.prepare(`
+    SELECT events.event_id, title, location, starts_at, ends_at
+    FROM registrations JOIN events USING (event_id)
+    WHERE registrations.user_id = ? AND events.deleted_at IS NULL AND starts_at > ?
+    ORDER BY starts_at, events.event_id LIMIT 1
+  `).get(userId, now);
+  return { ...totals, nextShift };
+}
+
 async function handleRequest(req, res) {
   const url = new URL(req.url, baseUrl);
   const pathname = url.pathname;
@@ -240,19 +266,22 @@ async function handleRequest(req, res) {
     }
 
     const { postToken } = session;
+    const renderProfile = (options, status) => sendPage(
+      res, profilePage(account, postToken, getProfileActivity(user.id, account.role), options), status
+    );
     if (req.method === "GET") {
-      return sendPage(res, profilePage(account, postToken, { saved: url.searchParams.get("saved") === "1" }));
+      return renderProfile({ saved: url.searchParams.get("saved") === "1" });
     }
 
     const form = await readForm(req, 4096);
-    if (!form) return sendPage(res, profilePage(account, postToken, { error: "The form is too large." }), 413);
+    if (!form) return renderProfile({ error: "The form is too large." }, 413);
     if (form.get("post_token") !== postToken) {
-      return sendPage(res, profilePage(account, postToken, { error: "Reload Profile and try again." }), 403);
+      return renderProfile({ error: "Reload Profile and try again." }, 403);
     }
 
     const name = form.get("name")?.trim() ?? "";
     if (!name || name.length > 100) {
-      return sendPage(res, profilePage(account, postToken, { name, error: "Enter a name up to 100 characters." }), 400);
+      return renderProfile({ name, error: "Enter a name up to 100 characters." }, 400);
     }
 
     db.prepare("UPDATE users SET name = ? WHERE user_id = ?").run(name, user.id);
@@ -373,6 +402,7 @@ async function handleRequest(req, res) {
 
     const rows = db.prepare(`
       SELECT events.event_id, title, description, location, category, starts_at, ends_at, capacity,
+        (SELECT COUNT(*) FROM waitlist WHERE waitlist.event_id = events.event_id) AS waitlist_count,
         registrations.registration_id, registrations.attendance, students.name AS student_name
       FROM events
       LEFT JOIN registrations ON registrations.event_id = events.event_id
