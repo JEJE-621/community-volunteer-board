@@ -17,6 +17,12 @@ const backgrounds = new Map([
   ["/assets/login-background.png", "login-background.png"],
   ["/assets/page-background.png", "page-background.png"]
 ]);
+const shiftOrigins = new Map([
+  ["alerts", { href: "/alerts", label: "Alerts" }],
+  ["registrations", { href: "/registrations", label: "My Registrations" }],
+  ["posted", { href: "/charity/shifts", label: "My Posted Shifts" }],
+  ["profile", { href: "/profile", label: "Profile" }]
+]);
 
 function redirect(res, location) {
   res.writeHead(303, { Location: location });
@@ -308,6 +314,23 @@ async function handleRequest(req, res) {
     return redirect(res, "/alerts");
   }
 
+  if (user.role === "student" && pathname === "/alerts/open" && req.method === "POST") {
+    const form = await readForm(req, 4096);
+    if (form?.get("post_token") !== session.postToken) {
+      return sendPage(res, layout("Access denied", "<h1>Reload Alerts and try again.</h1>"), 403);
+    }
+    const alertId = Number(form.get("alert_id"));
+    if (!Number.isSafeInteger(alertId) || alertId < 1) return redirect(res, "/alerts");
+
+    const alert = db.prepare(`
+      UPDATE alerts SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
+      WHERE alert_id = ? AND user_id = ?
+      RETURNING event_id
+    `).get(alertId, user.id);
+    if (!alert || !getShift(alert.event_id, user.id)) return redirect(res, "/alerts");
+    return redirect(res, `/shifts/${alert.event_id}?from=alerts`);
+  }
+
   if (req.method === "GET" && pathname === "/events.html") {
     const query = (url.searchParams.get("q") ?? "").slice(0, 100).trim();
     const terms = eventSearchWords(query);
@@ -596,6 +619,9 @@ async function handleRequest(req, res) {
     const viewing = req.method === "GET" && !shiftPath[2];
 
     if (Number.isSafeInteger(eventId) && (registering || viewing)) {
+      const from = url.searchParams.get("from");
+      const origin = shiftOrigins.get(from);
+      const originQuery = origin ? `?from=${from}` : "";
       if (registering) {
         if (user.role !== "student") {
           return shiftJson
@@ -640,7 +666,7 @@ async function handleRequest(req, res) {
         });
 
         if (!shiftJson) return redirect(res, form.get("return_to") === "registrations" && action === "leave-waitlist"
-          ? "/registrations" : `/shifts/${eventId}`);
+          ? "/registrations" : `/shifts/${eventId}${originQuery}`);
       }
 
       const event = getShift(eventId, user.id);
@@ -648,8 +674,9 @@ async function handleRequest(req, res) {
       if (event) {
         return shiftJson
           ? sendJson(res, shiftDetails(event, user.role))
-          : sendPage(res, shiftPage(event, user.role, session.postToken, shiftDetails(event, user.role)));
+          : sendPage(res, shiftPage(event, user.role, session.postToken, shiftDetails(event, user.role), origin, originQuery));
       }
+      if (origin) return redirect(res, origin.href);
     }
   }
 
