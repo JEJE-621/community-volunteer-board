@@ -2,10 +2,10 @@ const http = require("node:http");
 const { randomBytes } = require("node:crypto");
 const { readFile } = require("node:fs/promises");
 const path = require("node:path");
-const { db, verifyPassword, hashPassword } = require("./db");
+const { db, verifyPassword, hashPassword, transaction } = require("./db");
 const {
   layout, loginPage, registerPage, eventBoard, shiftPage, shiftSchedule, charityShiftForm,
-  myRegistrationsPage, myPostedShiftsPage, profilePage
+  myRegistrationsPage, myPostedShiftsPage, profilePage, alertsPage, eventCategories
 } = require("./pages");
 
 const host = "127.0.0.1";
@@ -66,9 +66,10 @@ function getShift(eventId, userId) {
   return db.prepare(`
     SELECT events.*,
       (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id) AS registration_count,
-      EXISTS (SELECT 1 FROM registrations WHERE event_id = events.event_id AND user_id = ?) AS is_registered
+      EXISTS (SELECT 1 FROM registrations WHERE event_id = events.event_id AND user_id = ?) AS is_registered,
+      EXISTS (SELECT 1 FROM waitlist WHERE event_id = events.event_id AND user_id = ?) AS is_waitlisted
     FROM events WHERE event_id = ? AND deleted_at IS NULL
-  `).get(userId, eventId);
+  `).get(userId, userId, eventId);
 }
 
 function shiftDetails(event, role) {
@@ -76,23 +77,59 @@ function shiftDetails(event, role) {
   const closed = event.starts_at <= new Date().toISOString();
   const registered = Boolean(event.is_registered);
   let message = "";
+  let action = "";
   if (registered) message = "You’re registered for this shift.";
   else if (closed) message = "Registration is closed.";
-  else if (!spots) message = "This shift is full.";
-  else if (role !== "student") message = "Students can register for this shift.";
+  else if (role !== "student") message = spots ? "Students can register for this shift." : "This shift is full.";
+  else if (spots > 0) {
+    action = "register";
+    if (event.is_waitlisted) message = "A spot is available. Register to claim it.";
+  }
+  else if (event.is_waitlisted) {
+    action = "leave-waitlist";
+    message = "You’re on the waitlist. Check Alerts when a place opens.";
+  } else {
+    action = "waitlist";
+    message = "This shift is full.";
+  }
 
   return {
-    title: event.title, description: event.description, location: event.location,
-    schedule: shiftSchedule(event), spots, capacity: event.capacity, closed,
-    canRegister: role === "student" && !closed && !registered && spots > 0,
-    message
+    title: event.title, description: event.description, location: event.location, category: event.category,
+    schedule: shiftSchedule(event), spots, capacity: event.capacity, closed, action, message
   };
+}
+
+function alertShiftParticipants(eventId, message) {
+  db.prepare(`
+    INSERT INTO alerts (user_id, event_id, message)
+    SELECT user_id, ?, ? FROM (
+      SELECT user_id FROM registrations WHERE event_id = ?
+      UNION
+      SELECT user_id FROM waitlist WHERE event_id = ?
+    )
+  `).run(eventId, message, eventId, eventId);
+}
+
+function alertWaitlist(eventId, now) {
+  db.prepare(`
+    INSERT INTO alerts (user_id, event_id, message)
+    SELECT waitlist.user_id, events.event_id,
+      'A spot is available for ' || events.title || '. Open the shift to register.'
+    FROM waitlist JOIN events USING (event_id)
+    WHERE event_id = ? AND events.deleted_at IS NULL AND events.starts_at > ?
+      AND events.capacity > (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)
+  `).run(eventId, now);
+}
+
+function eventSearchWords(value) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-AU")
+    .match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
 async function handleRequest(req, res) {
   const url = new URL(req.url, baseUrl);
   const pathname = url.pathname;
-  const shiftPath = /^\/shifts\/([1-9]\d*)(\/register)?$/.exec(pathname);
+  const shiftPath = /^\/shifts\/([1-9]\d*)(?:\/(register|waitlist|leave-waitlist))?$/.exec(pathname);
   const shiftJson = shiftPath && req.headers.accept === "application/json";
   const background = backgrounds.get(pathname);
 
@@ -225,21 +262,43 @@ async function handleRequest(req, res) {
     return redirect(res, "/profile?saved=1");
   }
 
+  if (user.role === "student" && pathname === "/alerts" && req.method === "GET") {
+    const alerts = db.prepare(`
+      SELECT alerts.*, events.deleted_at FROM alerts JOIN events USING (event_id)
+      WHERE alerts.user_id = ? ORDER BY alert_id DESC LIMIT 50
+    `).all(user.id);
+    return sendPage(res, alertsPage(alerts, session.postToken));
+  }
+
+  if (user.role === "student" && pathname === "/alerts/read" && req.method === "POST") {
+    const form = await readForm(req, 4096);
+    if (form?.get("post_token") !== session.postToken) {
+      return sendPage(res, layout("Access denied", "<h1>Reload Alerts and try again.</h1>"), 403);
+    }
+    db.prepare("UPDATE alerts SET read_at = CURRENT_TIMESTAMP WHERE user_id = ? AND read_at IS NULL").run(user.id);
+    return redirect(res, "/alerts");
+  }
+
   if (req.method === "GET" && pathname === "/events.html") {
     const query = (url.searchParams.get("q") ?? "").slice(0, 100).trim();
-    const search = query.toLocaleLowerCase("en-AU");
+    const terms = eventSearchWords(query);
     const availableOnly = url.searchParams.get("available") === "1";
+    const requestedCategory = url.searchParams.get("category");
+    const category = eventCategories.includes(requestedCategory) ? requestedCategory : "";
     const events = db.prepare(`
-      SELECT event_id, title, description, location, starts_at, ends_at,
+      SELECT event_id, title, description, location, category, starts_at, ends_at,
         MAX(0, capacity - (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)) AS spots_left
       FROM events WHERE deleted_at IS NULL AND starts_at > ? ORDER BY starts_at
-    `).all(new Date().toISOString()).filter((event) =>
-      (!availableOnly || event.spots_left > 0) &&
-      (!search || [event.title, event.location].some((value) => value.toLocaleLowerCase("en-AU").includes(search)))
-    );
+    `).all(new Date().toISOString()).filter((event) => {
+      if ((availableOnly && event.spots_left === 0) || (category && event.category !== category)) return false;
+      if (!query) return true;
+      if (!terms.length) return false;
+      const searchable = eventSearchWords([event.title, event.location, event.category, event.description].join(" ")).join(" ");
+      return terms.every((term) => searchable.includes(term));
+    });
 
     const posted = user.role === "charity" && url.searchParams.get("posted") === "1";
-    return sendPage(res, eventBoard(events, user, posted, { query, availableOnly, postToken: session.postToken }));
+    return sendPage(res, eventBoard(events, user, posted, { query, availableOnly, category, postToken: session.postToken }));
   }
 
   if (pathname === "/registrations" && req.method === "GET") {
@@ -251,14 +310,21 @@ async function handleRequest(req, res) {
 
     const now = new Date().toISOString();
     const bookings = db.prepare(`
-      SELECT events.event_id, title, description, location, starts_at, ends_at
+      SELECT events.event_id, title, description, location, category, starts_at, ends_at,
+        attendance, credited_minutes, deleted_at
       FROM registrations
       JOIN events ON events.event_id = registrations.event_id
-      WHERE registrations.user_id = ? AND events.deleted_at IS NULL
+      WHERE registrations.user_id = ? AND (events.deleted_at IS NULL OR attendance IS NOT NULL)
       ORDER BY starts_at <= ?, starts_at, events.event_id
     `).all(user.id, now);
 
-    return sendPage(res, myRegistrationsPage(bookings, now, session.postToken));
+    const waiting = db.prepare(`
+      SELECT events.* FROM waitlist JOIN events USING (event_id)
+      WHERE waitlist.user_id = ? AND events.deleted_at IS NULL AND events.starts_at > ?
+      ORDER BY events.starts_at, events.event_id
+    `).all(user.id, now);
+
+    return sendPage(res, myRegistrationsPage(bookings, now, session.postToken, waiting));
   }
 
   if (cancellingBooking) {
@@ -277,12 +343,19 @@ async function handleRequest(req, res) {
       return sendJson(res, { message: "Invalid shift ID." }, 400);
     }
 
-    const result = db.prepare(`
-      DELETE FROM registrations
-      WHERE user_id = ? AND event_id IN (
-        SELECT event_id FROM events WHERE event_id = ? AND deleted_at IS NULL AND starts_at > ?
-      )
-    `).run(user.id, Number(eventId), new Date().toISOString());
+    const result = transaction(() => {
+      const now = new Date().toISOString();
+      const shift = getShift(Number(eventId), user.id);
+      const removed = db.prepare(`
+        DELETE FROM registrations
+        WHERE user_id = ? AND event_id IN (
+          SELECT event_id FROM events WHERE event_id = ? AND deleted_at IS NULL AND starts_at > ?
+        )
+      `).run(user.id, Number(eventId), now);
+
+      if (removed.changes && shift?.registration_count >= shift?.capacity) alertWaitlist(Number(eventId), now);
+      return removed;
+    });
 
     if (result.changes === 0) {
       return sendJson(res, { message: "This registration is no longer available to cancel." }, 409);
@@ -299,8 +372,8 @@ async function handleRequest(req, res) {
     }
 
     const rows = db.prepare(`
-      SELECT events.event_id, title, description, location, starts_at, ends_at, capacity,
-        students.name AS student_name
+      SELECT events.event_id, title, description, location, category, starts_at, ends_at, capacity,
+        registrations.registration_id, registrations.attendance, students.name AS student_name
       FROM events
       LEFT JOIN registrations ON registrations.event_id = events.event_id
       LEFT JOIN users AS students ON students.user_id = registrations.user_id
@@ -309,17 +382,49 @@ async function handleRequest(req, res) {
     `).all(user.id);
 
     const shifts = new Map();
-    for (const { student_name, ...shift } of rows) {
+    for (const { student_name, registration_id, attendance, ...shift } of rows) {
       if (!shifts.has(shift.event_id)) {
-        shifts.set(shift.event_id, { ...shift, studentNames: [] });
+        shifts.set(shift.event_id, { ...shift, students: [] });
       }
       if (student_name !== null) {
-        shifts.get(shift.event_id).studentNames.push(student_name);
+        shifts.get(shift.event_id).students.push({ name: student_name, registration_id, attendance });
       }
     }
 
     const notice = url.searchParams.get("notice");
     return sendPage(res, myPostedShiftsPage([...shifts.values()], session.postToken, notice));
+  }
+
+  const attendancePath = /^\/charity\/attendance\/([1-9]\d*)$/.exec(pathname);
+  if (attendancePath && req.method === "POST") {
+    const form = await readForm(req, 4096);
+    if (user.role !== "charity" || form?.get("post_token") !== session.postToken) {
+      return sendPage(res, layout("Access denied", "<h1>You cannot mark this attendance.</h1>"), 403);
+    }
+
+    const attendance = form.get("attendance");
+    const registrationId = Number(attendancePath[1]);
+    if (!["attended", "absent"].includes(attendance) || !Number.isSafeInteger(registrationId)) {
+      return sendPage(res, layout("Invalid attendance", "<h1>Choose Attended or Absent.</h1>"), 400);
+    }
+
+    const result = db.prepare(`
+      UPDATE registrations
+      SET attendance = ?,
+          credited_minutes = CASE
+            WHEN ? = 'absent' THEN 0
+            WHEN attendance = 'attended' THEN credited_minutes
+            ELSE MAX(0, (unixepoch(events.ends_at) - unixepoch(events.starts_at)) / 60)
+          END
+      FROM events
+      WHERE registrations.event_id = events.event_id AND registrations.registration_id = ?
+        AND events.created_by = ? AND events.deleted_at IS NULL AND events.ends_at <= ?
+    `).run(attendance, attendance, registrationId, user.id, new Date().toISOString());
+
+    if (result.changes === 0) {
+      return sendPage(res, layout("Attendance unavailable", "<h1>Attendance is unavailable for this booking.</h1>"), 404);
+    }
+    return redirect(res, "/charity/shifts?notice=attendance");
   }
 
   const editShift = /^\/charity\/shifts\/([1-9]\d*)\/edit$/.exec(pathname);
@@ -342,7 +447,7 @@ async function handleRequest(req, res) {
     if (editShift || deleteShift) {
       if (Number.isSafeInteger(eventId)) {
         shift = db.prepare(`
-          SELECT title, description, location, starts_at, ends_at, capacity
+          SELECT title, description, location, category, starts_at, ends_at, capacity
           FROM events WHERE event_id = ? AND created_by = ? AND deleted_at IS NULL
         `).get(eventId, user.id);
       }
@@ -370,15 +475,22 @@ async function handleRequest(req, res) {
     }
 
     if (deletingShift) {
-      db.prepare(`
-        UPDATE events SET deleted_at = ?
-        WHERE event_id = ? AND created_by = ? AND deleted_at IS NULL
-      `).run(new Date().toISOString(), eventId, user.id);
+      transaction(() => {
+        const now = new Date().toISOString();
+        const removed = db.prepare(`
+          UPDATE events SET deleted_at = ?
+          WHERE event_id = ? AND created_by = ? AND deleted_at IS NULL
+        `).run(now, eventId, user.id);
+        if (removed.changes && shift.ends_at > now) {
+          alertShiftParticipants(eventId, shift.title + " was cancelled.");
+        }
+        db.prepare("DELETE FROM waitlist WHERE event_id = ?").run(eventId);
+      });
       return redirect(res, "/charity/shifts?notice=deleted");
     }
 
     const fields = Object.fromEntries(
-      ["title", "description", "location", "starts_at", "ends_at", "capacity"]
+      ["title", "description", "location", "starts_at", "ends_at", "capacity", "category"]
         .map((name) => [name, form.get(name)?.trim() ?? ""])
     );
     const invalid = (message) => sendPage(res, charityShiftForm(postToken, fields, message, editId), 400);
@@ -391,6 +503,8 @@ async function handleRequest(req, res) {
 
     const startUnchanged = shift && fields.starts_at === savedFields.starts_at;
     const endUnchanged = shift && fields.ends_at === savedFields.ends_at;
+    if (!eventCategories.includes(fields.category)) return invalid("Choose an event category.");
+
     const startsAt = startUnchanged ? new Date(shift.starts_at) : parseEventTime(fields.starts_at);
     const endsAt = endUnchanged ? new Date(shift.ends_at) : parseEventTime(fields.ends_at);
     if (!startsAt || !endsAt) return invalid("Enter a valid start and end date and time.");
@@ -406,15 +520,28 @@ async function handleRequest(req, res) {
 
     const shiftValues = [
       fields.title, fields.description, fields.location, startsAt.toISOString(),
-      endsAt.toISOString(), capacity
+      endsAt.toISOString(), capacity, fields.category
     ];
 
     if (editShift) {
-      const updated = db.prepare(`
-        UPDATE events SET title = ?, description = ?, location = ?, starts_at = ?, ends_at = ?, capacity = ?
-        WHERE event_id = ? AND created_by = ? AND deleted_at IS NULL
-          AND ? >= (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)
-      `).run(...shiftValues, eventId, user.id, capacity);
+      const updated = transaction(() => {
+        const previous = getShift(eventId, user.id);
+        const result = db.prepare(`
+          UPDATE events SET title = ?, description = ?, location = ?, starts_at = ?, ends_at = ?, capacity = ?, category = ?
+          WHERE event_id = ? AND created_by = ? AND deleted_at IS NULL
+            AND ? >= (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)
+        `).run(...shiftValues, eventId, user.id, capacity);
+        if (!result.changes) return result;
+
+        const now = new Date().toISOString();
+        if (previous.ends_at > now && (previous.location !== fields.location ||
+            previous.starts_at !== startsAt.toISOString() || previous.ends_at !== endsAt.toISOString())) {
+          alertShiftParticipants(eventId, fields.title + " was updated. New schedule: " +
+            shiftSchedule({ starts_at: startsAt, ends_at: endsAt }) + " · " + fields.location + ".");
+        }
+        if (capacity > previous.capacity && previous.registration_count >= previous.capacity) alertWaitlist(eventId, now);
+        return result;
+      });
       if (updated.changes === 0) {
         const exists = db.prepare(`
           SELECT 1 FROM events WHERE event_id = ? AND created_by = ? AND deleted_at IS NULL
@@ -426,8 +553,8 @@ async function handleRequest(req, res) {
     }
 
     db.prepare(`
-      INSERT INTO events (title, description, location, starts_at, ends_at, capacity, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO events (title, description, location, starts_at, ends_at, capacity, category, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(...shiftValues, user.id);
 
     return redirect(res, "/events.html?posted=1");
@@ -454,15 +581,36 @@ async function handleRequest(req, res) {
             : sendPage(res, layout("Registration failed", "<h1>Reload the page and try again.</h1>"), 403);
         }
 
-        db.prepare(`
-          INSERT INTO registrations (user_id, event_id)
-          SELECT ?, event_id FROM events
-          WHERE event_id = ? AND deleted_at IS NULL AND starts_at > ? AND capacity >
-            (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)
-          ON CONFLICT (user_id, event_id) DO NOTHING
-        `).run(user.id, eventId, new Date().toISOString());
+        const action = shiftPath[2];
+        transaction(() => {
+          const now = new Date().toISOString();
+          if (action === "leave-waitlist") {
+            db.prepare("DELETE FROM waitlist WHERE event_id = ? AND user_id = ?").run(eventId, user.id);
+          } else if (action === "waitlist") {
+            db.prepare(`
+              INSERT INTO waitlist (event_id, user_id)
+              SELECT event_id, ? FROM events
+              WHERE event_id = ? AND deleted_at IS NULL AND starts_at > ?
+                AND capacity <= (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)
+                AND NOT EXISTS (SELECT 1 FROM registrations WHERE event_id = events.event_id AND user_id = ?)
+              ON CONFLICT (event_id, user_id) DO NOTHING
+            `).run(user.id, eventId, now, user.id);
+          } else {
+            const booked = db.prepare(`
+              INSERT INTO registrations (user_id, event_id)
+              SELECT ?, event_id FROM events
+              WHERE event_id = ? AND deleted_at IS NULL AND starts_at > ? AND capacity >
+                (SELECT COUNT(*) FROM registrations WHERE event_id = events.event_id)
+              ON CONFLICT (user_id, event_id) DO NOTHING
+            `).run(user.id, eventId, now);
+            if (booked.changes) {
+              db.prepare("DELETE FROM waitlist WHERE event_id = ? AND user_id = ?").run(eventId, user.id);
+            }
+          }
+        });
 
-        if (!shiftJson) return redirect(res, `/shifts/${eventId}`);
+        if (!shiftJson) return redirect(res, form.get("return_to") === "registrations" && action === "leave-waitlist"
+          ? "/registrations" : `/shifts/${eventId}`);
       }
 
       const event = getShift(eventId, user.id);
@@ -470,7 +618,7 @@ async function handleRequest(req, res) {
       if (event) {
         return shiftJson
           ? sendJson(res, shiftDetails(event, user.role))
-          : sendPage(res, shiftPage(event, user.role, session.postToken));
+          : sendPage(res, shiftPage(event, user.role, session.postToken, shiftDetails(event, user.role)));
       }
     }
   }

@@ -3,6 +3,7 @@ const { DatabaseSync } = require("node:sqlite");
 const { randomBytes, scryptSync, timingSafeEqual } = require("node:crypto");
 
 const db = new DatabaseSync(path.join(__dirname, "volunteer.db"));
+db.exec("PRAGMA busy_timeout = 5000");
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
@@ -34,10 +35,52 @@ db.exec(`
   );
 `);
 
-// Keep IDs stable for old shift links, including after a shift is deleted.
-if (!db.prepare("PRAGMA table_info(events)").all().some((column) => column.name === "deleted_at")) {
-  db.exec("ALTER TABLE events ADD COLUMN deleted_at TEXT");
+function transaction(work) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
+
+transaction(() => {
+  const eventColumns = db.prepare("PRAGMA table_info(events)").all().map((column) => column.name);
+  if (!eventColumns.includes("deleted_at")) db.exec("ALTER TABLE events ADD COLUMN deleted_at TEXT");
+  if (!eventColumns.includes("category")) {
+    db.exec("ALTER TABLE events ADD COLUMN category TEXT NOT NULL DEFAULT 'Other'");
+  }
+
+  const bookingColumns = db.prepare("PRAGMA table_info(registrations)").all().map((column) => column.name);
+  if (!bookingColumns.includes("attendance")) {
+    db.exec("ALTER TABLE registrations ADD COLUMN attendance TEXT CHECK (attendance IN ('attended', 'absent'))");
+  }
+  if (!bookingColumns.includes("credited_minutes")) {
+    db.exec("ALTER TABLE registrations ADD COLUMN credited_minutes INTEGER NOT NULL DEFAULT 0");
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS waitlist (
+      event_id INTEGER NOT NULL REFERENCES events(event_id),
+      user_id INTEGER NOT NULL REFERENCES users(user_id),
+      PRIMARY KEY (event_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS alerts (
+      alert_id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(user_id),
+      event_id INTEGER NOT NULL REFERENCES events(event_id),
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      read_at TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS alerts_user_idx ON alerts (user_id, alert_id);
+  `);
+});
 
 function hashPassword(password) {
   const salt = randomBytes(16).toString("hex");
@@ -79,8 +122,8 @@ if (!db.prepare("SELECT 1 FROM events LIMIT 1").get()) {
   end.setHours(11);
 
   db.prepare(`
-    INSERT INTO events (title, description, location, starts_at, ends_at, capacity, created_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO events (title, description, location, starts_at, ends_at, capacity, created_by, category)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'Environment')
   `).run(
     "Community Park Clean-up",
     "Help collect litter and tidy Riverside Park with other volunteers.",
@@ -92,4 +135,4 @@ if (!db.prepare("SELECT 1 FROM events LIMIT 1").get()) {
   );
 }
 
-module.exports = { db, verifyPassword, hashPassword };
+module.exports = { db, verifyPassword, hashPassword, transaction };

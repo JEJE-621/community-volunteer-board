@@ -14,7 +14,7 @@ A local Node.js and SQLite prototype for organising volunteer shifts. Charities 
 
 4. Open [the Volunteer Board](http://127.0.0.1:3001) in Brave. Press **Ctrl + C** in the terminal to stop the server.
 
-SQLite is built into Node.js. The app creates its tables and demo accounts when it starts. Run the app directly with the command above.
+SQLite is built into Node.js. The app creates its tables and demo accounts when it starts. The project uses Node.js built-in modules, so you can run it without installing npm dependencies.
 
 ### If Node says it cannot find the file
 
@@ -37,7 +37,7 @@ For this classroom prototype, people select their own role when they create an a
 
 After signing in, use **Event Board**, **My Registrations** (students) or **My Posted Shifts** (charity workers), and **Profile**. Under **Profile**, you can view your email and account type, update your display name, or sign out.
 
-The Event Board shows available spots on each card. Search by event title or location, or select **Spots available only** to hide full events.
+The Event Board shows available spots on each card. Enter a name, location, or keyword and click **Search**. Search includes event descriptions and categories. Select **Spots available only** to hide full events.
 
 ## Add sample events
 
@@ -47,7 +47,7 @@ To add six fictional upcoming events to your local Event Board, run this once fr
 node seed-demo-events.js
 ```
 
-The events start 3 to 14 days after you run the command. They belong to the demo charity and appear under **My Posted Shifts** for that account. Running the command again skips matching shifts that are still upcoming.
+The upcoming events start 3 to 14 days after you run the command. The same command adds **Community Pantry Sorting (Attendance Demo)**, a completed shift with a student already registered. Sign in as the demo charity and expand the shift under **My Posted Shifts** to mark attendance. Running the command again skips matching upcoming shifts and the existing attendance demo.
 
 ## Post a volunteer shift
 
@@ -65,6 +65,13 @@ The events start 3 to 14 days after you run the command. They belong to the demo
 
 - **Students.** Open **My Registrations** from the Event Board to see your bookings. Expand an upcoming shift and click **Cancel registration**. Choose **Confirm cancellation** to free your place, or **Keep my booking**. Both choices keep you on **My Registrations**.
 - **Charity workers.** Open **My Posted Shifts** from the posting page or the Event Board. Expand a shift to see its details and the names of the students who signed up. Click **Edit shift** to update it or **Delete shift** to remove it from the Event Board and student bookings. Existing registrations stay linked when you edit a shift, and capacity cannot be lower than the number of sign-ups.
+
+## Categories, waitlists, alerts and attendance
+
+- Choose a category when posting or editing a shift. Filter by category on the Event Board. Existing shifts default to **Other**.
+- Expand a full shift and select **Join waitlist**. A student on the waitlist receives an in-app alert when a spot opens. The alert does not reserve a spot. Register through the shift when space is available, or leave the waitlist under **My Registrations**.
+- Open **Alerts** to see changes to a shift’s schedule or location, cancellations, and waitlist updates. Alerts stay in the application.
+- After a shift ends, the charity can expand it in **My Posted Shifts** and mark each student **Attended** or **Absent**. **My Registrations** totals attended shifts using their scheduled duration. Marking a student absent removes that shift’s credited hours.
 
 ## Database
 
@@ -91,8 +98,8 @@ Check the staged list before committing. The ignore rules keep `node_modules/`, 
 | File | Purpose |
 |---|---|
 | `server.js` | Handles accounts, sessions, shift posting, bookings, and rosters |
-| `db.js` | Creates and seeds the three SQLite tables |
-| `seed-demo-events.js` | Adds optional upcoming demo events |
+| `db.js` | Creates and updates the SQLite tables and adds demo data |
+| `seed-demo-events.js` | Adds optional demo shifts for the Event Board and attendance testing |
 | `pages.js` | Contains the HTML and CSS for the app screens |
 | `assets/` | Contains the sign-in and shared page backgrounds |
 

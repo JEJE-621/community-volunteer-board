@@ -1,3 +1,10 @@
+const eventCategories = ["Environment", "Food Relief", "Community Support", "Education", "Other"];
+const shiftActions = {
+  register: "Register for this shift",
+  waitlist: "Join waitlist",
+  "leave-waitlist": "Leave waitlist"
+};
+
 const escapeHtml = (text) => String(text)
   .replaceAll("&", "&amp;")
   .replaceAll("<", "&lt;")
@@ -81,6 +88,7 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     .event-chevron { width: .55rem; height: .55rem; border: solid currentColor; border-width: 0 2px 2px 0;
                      margin: 0 .3rem .25rem; transform: rotate(45deg); }
     .event-summary[aria-expanded="true"] .event-chevron { transform: rotate(225deg); margin-bottom: -.25rem; }
+    .event-entry[hidden], .event-details[hidden] { display: none; }
     .event-details { margin: 0 1rem; padding-bottom: 1rem; border-top: 1px solid #829382; }
     .event-description { white-space: pre-wrap; overflow-wrap: anywhere; }
     .event-entry:not(.hover-paused):hover .event-card {
@@ -212,12 +220,23 @@ function signedInLayout(title, content, role, activePage) {
   const links = [
     ["/events.html", "Event Board"],
     role === "charity" ? ["/charity/shifts", "My Posted Shifts"] : ["/registrations", "My Registrations"],
+    ...(role === "student" ? [["/alerts", "Alerts"]] : []),
     ["/profile", "Profile"]
   ];
   const navigation = `<nav class="site-nav" aria-label="Main navigation">
     ${links.map(([href, label]) => `<a href="${href}"${href === activePage ? ' aria-current="page"' : ""}>${label}</a>`).join("")}
   </nav>`;
   return layout(title, content, "", navigation, activePage === "/profile");
+}
+
+function categoryOptions(selected) {
+  return eventCategories.map((category) =>
+    `<option${category === selected ? " selected" : ""}>${category}</option>`
+  ).join("");
+}
+
+function formatHours(minutes) {
+  return new Intl.NumberFormat("en-AU", { maximumFractionDigits: 2 }).format(minutes / 60);
 }
 
 function shiftSchedule(event) {
@@ -299,12 +318,13 @@ function shiftRowDetails(shift, extra = "") {
     <dl>
       <dt>Date and time</dt><dd class="event-schedule">${shiftSchedule(shift)}</dd>
       <dt>Location</dt><dd class="event-location">${escapeHtml(shift.location)}</dd>
+      <dt>Category</dt><dd class="event-category">${escapeHtml(shift.category ?? "Other")}</dd>
       ${extra}
     </dl>`;
 }
 
-function createShiftRowBinder() {
-  let closeActiveRow;
+function createShiftRowBinder(list) {
+  const closeRows = new Map();
 
   return function bindShiftRow(row, onToggle) {
     const summary = row.querySelector(".event-summary");
@@ -319,15 +339,17 @@ function createShiftRowBinder() {
     }
 
     function closeRow() {
-      closeActiveRow = undefined;
+      if (panel.hidden) return;
       row.classList.add("hover-paused");
       setExpanded(false);
     }
 
+    closeRows.set(row, closeRow);
     summary.addEventListener("click", () => {
       if (panel.hidden) {
-        closeActiveRow?.();
-        closeActiveRow = closeRow;
+        for (const other of list.children) {
+          if (other !== row) closeRows.get(other)?.();
+        }
         setExpanded(true);
       } else {
         closeRow();
@@ -337,7 +359,20 @@ function createShiftRowBinder() {
   };
 }
 
-function eventBoard(events, user, posted, { query, availableOnly, postToken }) {
+function timedNotice(message, parameter) {
+  return `<p role="status">${escapeHtml(message)}</p>
+    <script>
+      (() => {
+        const notice = document.currentScript.previousElementSibling;
+        setTimeout(() => notice.remove(), 6000);
+        const url = new URL(window.location.href);
+        url.searchParams.delete(${JSON.stringify(parameter)});
+        history.replaceState(history.state, "", url);
+      })();
+    </script>`;
+}
+
+function eventBoard(events, user, posted, { query, availableOnly, category = "", postToken }) {
   const cards = events.map((event) => {
     const spots = event.spots_left;
     const availability = spots === 0 ? "Full" : `${spots} ${spots === 1 ? "spot" : "spots"} left`;
@@ -351,19 +386,26 @@ function eventBoard(events, user, posted, { query, availableOnly, postToken }) {
       </form>` : ""}`);
   }).join("");
 
-  const filtered = Boolean(query || availableOnly);
+  const filtered = Boolean(query || availableOnly || category);
   return signedInLayout("Event Board", `
     <h1>Event Board</h1>
     <p>Welcome, <strong>${escapeHtml(user.name)}</strong>!</p>
-    ${posted ? '<p role="status">Your volunteer shift was published.</p>' : ""}
+    ${posted ? timedNotice("Your volunteer shift was published.", "posted") : ""}
     <form class="event-search" action="/events.html" method="get" role="search" aria-label="Find volunteer shifts">
       <div class="event-query">
         <label for="event-query">Search events</label>
-        <input id="event-query" name="q" type="search" placeholder="Event name or location"
+        <input id="event-query" name="q" type="search" placeholder="Name, location or keyword"
                maxlength="100" value="${escapeHtml(query)}">
       </div>
+      <div class="event-query">
+        <label for="event-category">Category</label>
+        <select id="event-category" name="category" style="margin-bottom: 0">
+          <option value="">All categories</option>
+          ${categoryOptions(category)}
+        </select>
+      </div>
       <label class="available-filter">
-        <input name="available" type="checkbox" value="1"${availableOnly ? " checked" : ""}> Spots available only
+        <input id="event-available" name="available" type="checkbox" value="1"${availableOnly ? " checked" : ""}> Spots available only
       </label>
       <button type="submit">Search</button>
       ${filtered ? '<a href="/events.html">Clear filters</a>' : ""}
@@ -372,11 +414,17 @@ function eventBoard(events, user, posted, { query, availableOnly, postToken }) {
     <p id="empty-board"${cards ? " hidden" : ""}>${filtered ? "No events match your filters." : "No upcoming events."}</p>
     <script>
       (() => {
+        for (const id of ["event-category", "event-available"]) {
+          const filter = document.getElementById(id);
+          filter.addEventListener("change", () => filter.form.requestSubmit());
+        }
+
         ${createShiftRowBinder}
-        const bindShiftRow = createShiftRowBinder();
         const cards = document.getElementById("event-cards");
+        const bindShiftRow = createShiftRowBinder(cards);
         const empty = document.getElementById("empty-board");
         const availableOnly = ${availableOnly};
+        const actionLabels = ${JSON.stringify(shiftActions)};
 
         for (const card of cards.children) {
           const panel = card.querySelector(".event-details");
@@ -398,7 +446,7 @@ function eventBoard(events, user, posted, { query, availableOnly, postToken }) {
             if (pending) return;
             pending = true;
             if (registerButton) registerButton.disabled = true;
-            status.textContent = register ? "Registering…" : "Checking availability…";
+            status.textContent = register ? "Saving…" : "Checking availability…";
 
             try {
               const response = await fetch(register ? form.action : card.dataset.shiftUrl, {
@@ -417,16 +465,23 @@ function eventBoard(events, user, posted, { query, availableOnly, postToken }) {
               card.querySelector(".event-description").textContent = shift.description;
               card.querySelector(".event-schedule").textContent = shift.schedule;
               card.querySelector(".event-location").textContent = shift.location;
+              card.querySelector(".event-category").textContent = shift.category;
               card.querySelector(".event-places").textContent = shift.spots + " of " + shift.capacity;
               card.querySelector(".availability").textContent = shift.spots === 0
                 ? "Full" : shift.spots + (shift.spots === 1 ? " spot left" : " spots left");
               hideWhenClosed = shift.closed || (availableOnly && shift.spots === 0);
               status.textContent = shift.message;
-              if (form) form.hidden = !shift.canRegister;
-              if (register && !shift.canRegister && !panel.hidden) status.focus();
+              if (form) {
+                form.hidden = !shift.action;
+                if (shift.action) {
+                  form.action = card.dataset.shiftUrl + "/" + shift.action;
+                  registerButton.textContent = actionLabels[shift.action];
+                }
+              }
+              if (register && !panel.hidden) status.focus();
             } catch {
               status.textContent = register
-                ? "Could not register for this shift. Try again."
+                ? "Could not save your choice. Try again."
                 : "Could not check availability. Close and reopen this shift to try again.";
             } finally {
               pending = false;
@@ -505,6 +560,12 @@ function charityShiftForm(postToken, fields = {}, message = "", eventId = null) 
       <label for="location">Location</label>
       <input id="location" name="location" maxlength="150" value="${value("location")}" required>
 
+      <label for="category">Event category</label>
+      <select id="category" name="category" required>
+        <option value="">Choose a category</option>
+        ${categoryOptions(fields.category)}
+      </select>
+
       <p class="time-note" id="event-timezone">Time zone: ${timezone}</p>
       <div class="time-fields">
         <div>
@@ -526,21 +587,37 @@ function charityShiftForm(postToken, fields = {}, message = "", eventId = null) 
     </form>`, "charity");
 }
 
-function myRegistrationsPage(bookings, now, postToken) {
+function myRegistrationsPage(bookings, now, postToken, waiting = []) {
+  const minutes = bookings.reduce((total, booking) => total + (booking.credited_minutes ?? 0), 0);
+  const waitlistCards = waiting.map((shift) => shiftRow(shift, "Waitlisted", `
+    ${shiftRowDetails(shift)}
+    <div class="shift-actions">
+      <a class="button secondary-button" href="/shifts/${shift.event_id}">Check availability</a>
+      <form action="/shifts/${shift.event_id}/leave-waitlist" method="post">
+        <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
+        <input name="return_to" type="hidden" value="registrations">
+        <button type="submit">Leave waitlist</button>
+      </form>
+    </div>`)).join("");
   const cards = bookings.map((booking) => {
-    const upcoming = booking.starts_at > now;
-    return shiftRow(booking, upcoming ? "Registered" : "Started", `
+    const upcoming = !booking.deleted_at && booking.starts_at > now;
+    const label = booking.attendance === "attended" ? "Attended"
+      : booking.attendance === "absent" ? "Absent"
+      : upcoming ? "Registered" : booking.ends_at <= now ? "Attendance pending" : "In progress";
+
+    return shiftRow(booking, label, `
       ${shiftRowDetails(booking)}
-      ${upcoming
-        ? `<button class="danger-button" type="button" data-event-id="${booking.event_id}">Cancel registration</button>`
-        : "<p>This shift has already started.</p>"}`);
+      ${booking.attendance === "attended" ? `<p><strong>${formatHours(booking.credited_minutes)} hours credited</strong></p>` : ""}
+      ${upcoming ? `<button class="danger-button" type="button" data-event-id="${booking.event_id}">Cancel registration</button>` : ""}`);
   }).join("");
 
   return signedInLayout("My Registrations", `
     <h1>My Registrations</h1>
+    <p><strong>Total volunteer hours:</strong> ${formatHours(minutes)}</p>
     <p id="cancellation-status" role="status" tabindex="-1"></p>
     <div id="bookings" data-post-token="${escapeHtml(postToken)}">${cards}</div>
     <p id="no-bookings"${bookings.length ? " hidden" : ""}>You have no shift registrations.</p>
+    ${waitlistCards ? `<h2>My Waitlist</h2><div id="my-waitlist">${waitlistCards}</div>` : ""}
     <dialog id="cancel-booking" aria-labelledby="cancel-heading" aria-describedby="cancel-description">
       <h2 id="cancel-heading">Cancel your registration?</h2>
       <p id="cancel-description">Cancelling your booking for <strong id="cancel-shift-name"></strong>
@@ -560,8 +637,13 @@ function myRegistrationsPage(bookings, now, postToken) {
       let selectedButton;
 
       ${createShiftRowBinder}
-      const bindShiftRow = createShiftRowBinder();
+      const bindShiftRow = createShiftRowBinder(bookings);
       for (const card of bookings.children) bindShiftRow(card);
+      const waiting = document.getElementById("my-waitlist");
+      if (waiting) {
+        const bindWaitlistRow = createShiftRowBinder(waiting);
+        for (const card of waiting.children) bindWaitlistRow(card);
+      }
 
       for (const button of bookings.querySelectorAll("button[data-event-id]")) {
         button.addEventListener("click", () => {
@@ -607,10 +689,20 @@ function myRegistrationsPage(bookings, now, postToken) {
 }
 
 function myPostedShiftsPage(shifts, postToken, notice) {
+  const now = new Date().toISOString();
   const cards = shifts.map((shift) => {
-    const roster = shift.studentNames.map((name) => `<li>${escapeHtml(name)}</li>`).join("");
+    const complete = shift.ends_at <= now;
+    const roster = shift.students.map((student) => `<li>
+      <strong>${escapeHtml(student.name)}</strong>
+      ${complete ? `· ${student.attendance === "attended" ? "Attended" : student.attendance === "absent" ? "Absent" : "Unmarked"}
+        <form class="shift-actions" action="/charity/attendance/${student.registration_id}" method="post">
+          <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
+          <button class="secondary-button" name="attendance" value="attended">Mark attended</button>
+          <button class="secondary-button" name="attendance" value="absent">Mark absent</button>
+        </form>` : ""}
+    </li>`).join("");
 
-    const availability = `${shift.studentNames.length} of ${shift.capacity} filled`;
+    const availability = `${shift.students.length} of ${shift.capacity} filled`;
     return shiftRow(shift, availability, `
       ${shiftRowDetails(shift)}
       ${roster ? `<h3>Registered students</h3><ul>${roster}</ul>` : "<p>No students have registered yet.</p>"}
@@ -631,46 +723,47 @@ function myPostedShiftsPage(shifts, postToken, notice) {
       <a class="button" href="/charity/post">+ Post a Shift</a>
     </div>
     ${notice === "updated" ? '<p role="status">Volunteer shift updated.</p>' : ""}
-    ${notice === "deleted" ? '<p role="status">Volunteer shift deleted.</p>' : ""}
+    ${notice === "attendance" ? '<p role="status">Attendance saved.</p>' : ""}
+    ${notice === "deleted" ? timedNotice("Volunteer shift deleted.", "notice") : ""}
     <div id="posted-shifts">${cards}</div>
     ${cards ? "" : "<p>You haven’t posted any shifts yet.</p>"}
     <script>
       ${createShiftRowBinder}
-      const bindShiftRow = createShiftRowBinder();
-      for (const row of document.getElementById("posted-shifts").children) bindShiftRow(row);
+      const postedShifts = document.getElementById("posted-shifts");
+      const bindShiftRow = createShiftRowBinder(postedShifts);
+      for (const row of postedShifts.children) bindShiftRow(row);
     </script>`, "charity", "/charity/shifts");
 }
 
-function shiftPage(event, role, postToken) {
-  const placesLeft = event.capacity - event.registration_count;
-  let registration = "<p>This shift is full.</p>";
+function alertsPage(alerts, postToken) {
+  const entries = alerts.map((alert) => `<article>
+    <p>${alert.read_at ? "" : "<strong>New</strong> · "}${escapeHtml(alert.message)}</p>
+    ${alert.deleted_at ? "" : `<a href="/shifts/${alert.event_id}">View shift</a>`}
+  </article>`).join("");
 
-  if (event.is_registered) {
-    registration = `<p><strong>You’re registered for this shift.</strong></p>
-      <p><a href="/registrations">My Registrations</a></p>`;
-  } else if (event.starts_at <= new Date().toISOString()) {
-    registration = "<p>Registration is closed.</p>";
-  } else if (role !== "student") {
-    registration = "<p>Students can register for this shift.</p>";
-  } else if (placesLeft > 0) {
-    registration = `<form action="/shifts/${event.event_id}/register" method="post">
+  return signedInLayout("Alerts", `
+    <h1>Alerts</h1>
+    ${alerts.some((alert) => !alert.read_at) ? `<form action="/alerts/read" method="post">
       <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
-      <button type="submit">Register for this shift</button>
-    </form>`;
-  }
+      <button type="submit">Mark all as read</button>
+    </form>` : ""}
+    ${entries || "<p>You have no shift alerts yet.</p>"}`, "student", "/alerts");
+}
+
+function shiftPage(event, role, postToken, details) {
+  const registration = details.action ? `<form action="/shifts/${event.event_id}/${details.action}" method="post">
+      <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
+      <button type="submit">${shiftActions[details.action]}</button>
+    </form>` : "";
 
   return signedInLayout("Shift Details", `
     <h1>${escapeHtml(event.title)}</h1>
-    <p>${escapeHtml(event.description)}</p>
-    <dl>
-      <dt>Date and time</dt><dd>${shiftSchedule(event)}</dd>
-      <dt>Location</dt><dd>${escapeHtml(event.location)}</dd>
-      <dt>Places available</dt><dd>${Math.max(0, placesLeft)} of ${event.capacity}</dd>
-    </dl>
+    ${shiftRowDetails(event, `<dt>Places available</dt><dd>${details.spots} of ${details.capacity}</dd>`)}
+    ${details.message ? `<p>${escapeHtml(details.message)}</p>` : ""}
     ${registration}`, role);
 }
 
 module.exports = {
   layout, loginPage, registerPage, eventBoard, shiftPage, shiftSchedule, charityShiftForm,
-  myRegistrationsPage, myPostedShiftsPage, profilePage
+  myRegistrationsPage, myPostedShiftsPage, profilePage, alertsPage, eventCategories
 };
