@@ -106,6 +106,12 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     .danger-button { background: #9b3022; }
     .secondary-button { background: #e9f2ec; color: #225c42; }
     .shift-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+    .attendance-status {
+      display: inline-block; margin-inline-start: .35rem; padding: .15rem .55rem;
+      border-radius: 1rem; font-size: .9em; font-weight: 700;
+    }
+    .attendance-status.attended { background: #d9f2e3; color: #15482c; }
+    .attendance-status.absent { background: #fbe2de; color: #792b24; }
     dialog { width: min(28rem, 100% - 2rem); border: 1px solid #d7e3dc; border-radius: 1rem;
              padding: clamp(1rem, 5vw, 1.5rem); color: inherit; overflow-wrap: anywhere; }
     dialog::backdrop { background: rgb(25 49 37 / 56%); }
@@ -147,6 +153,8 @@ function layout(title, content, pageClass = "", navigation = "", showThemeSwitch
     [data-theme="dark"] .secondary-button {
       background-color: #294737; color: #e8f3eb; border-color: #83a792;
     }
+    [data-theme="dark"] .attendance-status.attended { background: #234f39; color: #d3f7e1; }
+    [data-theme="dark"] .attendance-status.absent { background: #63362f; color: #ffe1db; }
     [data-theme="dark"] dialog::backdrop { background: rgb(0 0 0 / 65%); }
     [data-theme="dark"] :focus-visible { outline-color: #b7eac4; }
 
@@ -312,16 +320,16 @@ function registerPage(message = "", fields = {}) {
     <p><a href="/">Back to sign in</a></p>`);
 }
 
-function shiftRow(shift, label, content) {
+function shiftRow(shift, label, content, expanded = false) {
   const panelId = `event-details-${shift.event_id}`;
   return `<div class="event-entry" data-shift-url="/shifts/${shift.event_id}">
-    <div class="event-card">
-      <button class="event-summary" type="button" aria-expanded="false" aria-controls="${panelId}">
+    <div class="event-card${expanded ? " is-expanded" : ""}">
+      <button class="event-summary" type="button" aria-expanded="${expanded}" aria-controls="${panelId}">
         <span class="event-title">${escapeHtml(shift.title)}</span>
         <span class="availability">${escapeHtml(label)}</span>
         <span class="event-chevron" aria-hidden="true"></span>
       </button>
-      <div class="event-details" id="${panelId}" hidden>
+      <div class="event-details" id="${panelId}"${expanded ? "" : " hidden"}>
         ${content}
       </div>
       <noscript><a href="/shifts/${shift.event_id}">View shift details</a></noscript>
@@ -720,19 +728,23 @@ function myRegistrationsPage(bookings, now, postToken, waiting = [], unreadAlert
     </script>`, "student", "/registrations", unreadAlerts);
 }
 
-function myPostedShiftsPage(shifts, postToken, notice) {
+function myPostedShiftsPage(shifts, postToken, notice, expandedShift) {
   const now = new Date().toISOString();
   const cards = shifts.map((shift) => {
     const complete = shift.ends_at <= now;
-    const roster = shift.students.map((student) => `<li>
+    const roster = shift.students.map((student) => {
+      const status = student.attendance === "attended" ? "Attended"
+        : student.attendance === "absent" ? "Absent" : "Unmarked";
+      return `<li id="attendance-${student.registration_id}">
       <strong>${escapeHtml(student.name)}</strong>
-      ${complete ? `· ${student.attendance === "attended" ? "Attended" : student.attendance === "absent" ? "Absent" : "Unmarked"}
+      ${complete ? `<span class="attendance-status ${status.toLowerCase()}">${status}</span>
         <form class="shift-actions" action="/charity/attendance/${student.registration_id}" method="post">
           <input name="post_token" type="hidden" value="${escapeHtml(postToken)}">
           <button class="secondary-button" name="attendance" value="attended">Mark attended</button>
           <button class="secondary-button" name="attendance" value="absent">Mark absent</button>
         </form>` : ""}
-    </li>`).join("");
+    </li>`;
+    }).join("");
 
     const availability = `${shift.students.length} of ${shift.capacity} filled`;
     const waiting = shift.starts_at > now && shift.waitlist_count > 0
@@ -749,7 +761,7 @@ function myPostedShiftsPage(shifts, postToken, notice) {
           <button class="danger-button" type="submit">Delete shift</button>
         </form>
       </div>
-    `);
+    `, shift.event_id === expandedShift);
   }).join("");
 
   return signedInLayout("My Posted Shifts", `

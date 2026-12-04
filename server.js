@@ -448,7 +448,8 @@ async function handleRequest(req, res) {
     }
 
     const notice = url.searchParams.get("notice");
-    return sendPage(res, myPostedShiftsPage([...shifts.values()], session.postToken, notice));
+    const expandedShift = notice === "attendance" ? Number(url.searchParams.get("shift")) : null;
+    return sendPage(res, myPostedShiftsPage([...shifts.values()], session.postToken, notice, expandedShift));
   }
 
   const attendancePath = /^\/charity\/attendance\/([1-9]\d*)$/.exec(pathname);
@@ -464,7 +465,7 @@ async function handleRequest(req, res) {
       return sendPage(res, layout("Invalid attendance", "<h1>Choose Attended or Absent.</h1>"), 400);
     }
 
-    const result = db.prepare(`
+    const saved = db.prepare(`
       UPDATE registrations
       SET attendance = ?,
           credited_minutes = CASE
@@ -475,12 +476,13 @@ async function handleRequest(req, res) {
       FROM events
       WHERE registrations.event_id = events.event_id AND registrations.registration_id = ?
         AND events.created_by = ? AND events.deleted_at IS NULL AND events.ends_at <= ?
-    `).run(attendance, attendance, registrationId, user.id, new Date().toISOString());
+      RETURNING event_id
+    `).get(attendance, attendance, registrationId, user.id, new Date().toISOString());
 
-    if (result.changes === 0) {
+    if (!saved) {
       return sendPage(res, layout("Attendance unavailable", "<h1>Attendance is unavailable for this booking.</h1>"), 404);
     }
-    return redirect(res, "/charity/shifts?notice=attendance");
+    return redirect(res, `/charity/shifts?notice=attendance&shift=${saved.event_id}#attendance-${registrationId}`);
   }
 
   const editShift = /^\/charity\/shifts\/([1-9]\d*)\/edit$/.exec(pathname);
