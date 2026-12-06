@@ -2,6 +2,8 @@
 
 Community Volunteer Board is a local Node.js and SQLite prototype for the MIT107 Startup Studio project. It gives charities one place to post volunteer shifts and gives students a way to find shifts, register, and keep track of their credited hours.
 
+**Project author** — Jerele Esmero completed this assessment individually with lecturer approval.
+
 | Account | Main features |
 |---|---|
 | Student | Search and filter the Event Board, register or cancel, join a waitlist, read alerts, and view attendance and credited hours |
@@ -93,13 +95,28 @@ Run `node seed-demo-events.js` first. Use a regular browser window for the chari
 | Record attendance | As the demo charity, mark the already-registered student **Attended** on **Community Pantry Sorting (Attendance Demo)**. | The demo student sees **Attended** and **2 hours credited** in **My Registrations**. The credited hours also appear in **Profile**. |
 | Check ownership | Sign in as a different charity and open **My Posted Shifts**. | Its list contains only shifts posted by that account. |
 
-## Architecture
+## System Architecture
+
+The UML sequence diagram shows what happens when a signed-in student selects **Register for this shift** on the Event Board.
 
 ```mermaid
-flowchart LR
-    A["Student or charity browser"] -->|HTTP requests| B["Node.js server"]
-    B -->|HTML and CSS| A
-    B -->|Queries and transactions| C["SQLite database"]
+sequenceDiagram
+    actor Student
+    participant Browser
+    participant Server as Node.js server
+    participant DB as SQLite
+    Student->>Browser: Select Register for this shift
+    Browser->>Server: POST registration with session and form token
+    Server->>Server: Check the student role and form token
+    Server->>DB: In a transaction, try to register the student
+    Note over Server,DB: The shift must be upcoming, have space, and allow only one booking per student
+    DB-->>Server: Return the result and current shift details
+    Server-->>Browser: Return the registration status and available spaces
+    alt Booking confirmed
+        Browser-->>Student: Show the confirmed registration
+    else Shift filled before the request completed
+        Browser-->>Student: Show the full shift and waitlist option
+    end
 ```
 
 `server.js` handles routing, login, sessions, and role checks. `pages.js` renders HTML on the server and includes browser scripts for shift cards, confirmations, and the theme switch. `db.js` creates and updates the database tables. Registration and cancellation use transactions to keep bookings and available places consistent.
@@ -123,6 +140,36 @@ To keep your data when moving to a new project folder, stop the server and copy 
 - Passwords are hashed with scrypt and a per-password salt. Session IDs are stored in an HttpOnly, SameSite cookie. Signed-in forms such as shift edits and attendance updates use a session token to protect against cross-site requests.
 - The server checks account roles and shift ownership before editing shifts or marking attendance. SQLite uses parameterised queries for user-supplied values.
 - The prototype runs locally over HTTP. Sign-in sessions are held in memory and end when the server restarts. Charity roles are self-selected at sign-up, and alerts are delivered inside the app.
+
+## Security Audit
+
+### SQL injection review
+
+The review traced browser inputs from the HTTP handlers to the database calls. All 53 `db.prepare()` and `db.exec()` calls across [server.js](server.js), [db.js](db.js), and [seed-demo-events.js](seed-demo-events.js) used fixed SQL text. Where the application supplies values to a query, it binds them through the database API using positional or named placeholders. The Event Board also matches search terms in JavaScript after loading upcoming shifts. This follows the parameterisation guidance in the [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
+
+| Area reviewed | Evidence |
+|---|---|
+| Sign-in, sign-up, and profile updates | Email addresses and display names are passed as bound values. Password verification happens in application code. |
+| Posting, editing, and deleting shifts | Shift fields, shift IDs, and the charity’s user ID are passed as bound values. |
+| Registration, waitlists, attendance, and alerts | The affected user, shift, registration, or alert IDs are bound to fixed statements. |
+| Database setup and demo data | Schema and transaction commands use fixed SQL. Demo records use bound values. |
+
+### Local verification
+
+| Check | Observed result |
+|---|---|
+| Create a demo account using an apostrophe in the name and email address, then update the display name | The account was created and the database stored the updated name as entered. |
+| Try a wrong password and the correct password for the demo account | The wrong password returned HTTP 401. The correct password opened the Event Board. |
+| Post a shift with apostrophes and a percent sign, then edit its location | The original title and updated location were stored as entered. |
+| Search for the posted shift and register for it | A matching search included the shift, an unrelated search excluded it, and the booking was saved for the correct student. |
+
+The review found no user input inserted directly into the SQL text in the files checked. The local checks used a temporary SQLite database and fictional records. The scope was SQL injection prevention in this version of the prototype.
+
+## Social Responsibility Statement
+
+The Community Volunteer Board uses account information, bookings, and attendance records to organise volunteering and credit hours. It does not sell user data, show ads, or use analytics trackers. Passwords are stored as salted hashes. The charity roster shows the names of students registered for that charity’s own shifts, and students can view their own bookings and credited hours.
+
+These choices support the [ACM Code of Ethics and Professional Conduct](https://acm.org/binaries/content/assets/about/acm-code-of-ethics-and-professional-conduct.pdf), especially Principle 1.6 on respecting privacy and Principle 1.2 on avoiding harm. The project ZIP contains fictional demo data through the seed script. Real account and attendance records belong in the local database. Before a public deployment, I would verify charity accounts, enable HTTPS, and define how users can request correction or deletion of their data.
 
 ## AI assistance
 
